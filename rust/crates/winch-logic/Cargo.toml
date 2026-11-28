@@ -13,6 +13,7 @@ libm.workspace = true
 winchy-geo.workspace = true
 winchy-gnss = { path = "../gnss" }
 winchy-protocol = { path = "../protocol" }
+winchy-datalog = { path = "../datalog" }
 
 [lints]
 workspace = true

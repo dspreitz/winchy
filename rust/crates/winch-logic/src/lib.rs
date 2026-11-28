@@ -6,9 +6,12 @@
 //! the firmware only moves bytes and pixels.
 #![cfg_attr(not(test), no_std)]
 
+pub mod cross_upload;
 pub mod dashboard;
 pub mod link_stats;
 pub mod responder;
+pub mod rx_log;
 pub mod screen;
 pub mod state;
+pub mod upload;
 pub mod winch_pos;

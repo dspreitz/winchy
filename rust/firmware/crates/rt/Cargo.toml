@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 esp-idf-svc.workspace = true
 log.workspace = true
+winchy-gnss.workspace = true
 
 [lints]
 workspace = true

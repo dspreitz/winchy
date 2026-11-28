@@ -21,9 +21,35 @@ pub fn step_us(clock_us: i64, truth_us: i64, tolerance_us: i64) -> Option<i64> {
     (d.abs() > tolerance_us).then_some(d)
 }
 
+/// Monotonic reads around a UTC read may lie at most this far apart, µs.
+pub const OFFSET_READ_MAX_US: i64 = 200;
+
+/// UTC minus monotonic time from a monotonic read before and after a UTC
+/// read; `None` if the task was preempted in between (the reads lie too far
+/// apart to pair them).
+#[must_use]
+pub fn utc_offset_us(mono_before_us: i64, unix_us: i64, mono_after_us: i64) -> Option<i64> {
+    let gap = mono_after_us - mono_before_us;
+    (0..=OFFSET_READ_MAX_US)
+        .contains(&gap)
+        .then(|| unix_us - (mono_before_us + gap / 2))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offset_pairs_the_utc_read_with_the_middle_of_the_monotonic_reads() {
+        assert_eq!(utc_offset_us(1_000, 5_000_100, 1_200), Some(4_999_000));
+    }
+
+    #[test]
+    fn a_preempted_read_gives_no_offset() {
+        assert_eq!(utc_offset_us(1_000, 5_000_100, 1_201), None);
+        assert_eq!(utc_offset_us(1_000, 5_000_100, 21_000), None);
+        assert_eq!(utc_offset_us(1_000, 5_000_100, 900), None, "backwards");
+    }
 
     #[test]
     fn utc_is_the_edge_second_plus_elapsed_time() {

@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use esp_idf_svc::hal::delay::FreeRtos;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use winchy_board::WinchBoard;
+use winchy_datalog::record::event;
 use winchy_winch_logic::state::WinchState;
 
 use shared::{lock, spawn};
@@ -53,14 +54,26 @@ fn main() {
         }
     };
     let state = Arc::new(Mutex::new(WinchState::new()));
+    let (logger, sink) = tasks::logger::channel();
+    logger.event(event::BOOT, i32::try_from(reset).unwrap_or(-1));
 
+    let (s, l) = (state.clone(), logger.clone());
+    spawn(c"radio", 8 * 1024, 9, move || {
+        tasks::radio::run(lora, &s, &l);
+    });
+    let (s, l) = (state.clone(), logger.clone());
+    spawn(c"gnss", 8 * 1024, 7, move || tasks::gnss::run(gnss, &s, l));
     let s = state.clone();
-    spawn(c"radio", 8 * 1024, 9, move || tasks::radio::run(lora, &s));
-    let s = state.clone();
-    spawn(c"gnss", 8 * 1024, 7, move || tasks::gnss::run(gnss, &s));
+    spawn(c"logger", 8 * 1024, 6, move || {
+        tasks::logger::run(&sink, &s);
+    });
     let s = state.clone();
     spawn(c"display", 8 * 1024, 5, move || {
         tasks::display::run(oled, &s);
+    });
+    let (s, st) = (state.clone(), store.clone());
+    spawn(c"offload", 16 * 1024, 2, move || {
+        tasks::offload::run(&s, &st, &logger);
     });
     let (st, modem) = (store.clone(), p.modem);
     spawn(c"net", 16 * 1024, 3, move || {

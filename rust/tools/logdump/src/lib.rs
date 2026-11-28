@@ -69,6 +69,7 @@ pub fn file_stem(record: &Record) -> &'static str {
         Record::Power { .. } => "power",
         Record::Link { .. } => "link",
         Record::Event { .. } => "events",
+        Record::Rx { .. } => "rx",
     }
 }
 
@@ -85,6 +86,9 @@ pub fn csv_header(record: &Record) -> &'static str {
         Record::Power { .. } => "utc,mono_us,battery_mv,battery_pct,system_mv,charging",
         Record::Link { .. } => "utc,mono_us,rssi_dbm,snr_db,loss_pct,tx_power_dbm",
         Record::Event { .. } => "utc,mono_us,code,value",
+        Record::Rx { .. } => {
+            "utc,mono_us,seq,phase,flags,force,angle_deg,alt_m,climb_ms,speed_ms,batt_v,batt_pct,tx_power_dbm,rssi_dbm,snr_db"
+        }
     }
 }
 
@@ -148,6 +152,29 @@ pub fn csv_row(e: &Entry) -> String {
             f64::from(snr_qdb) / 4.0
         ),
         Record::Event { code, value } => format!("{code},{value}"),
+        Record::Rx {
+            seq,
+            phase,
+            flags,
+            force,
+            rope_angle_cdeg,
+            altitude_dm,
+            climb_cms,
+            glider_speed_cms,
+            battery_mv,
+            battery_pct,
+            tx_power_dbm,
+            rssi_dbm,
+            snr_qdb,
+        } => format!(
+            "{seq},{phase},{flags},{force},{:.2},{:.1},{:.2},{:.2},{:.3},{battery_pct},{tx_power_dbm},{rssi_dbm},{:.2}",
+            f64::from(rope_angle_cdeg) / 100.0,
+            f64::from(altitude_dm) / 10.0,
+            f64::from(climb_cms) / 100.0,
+            f64::from(glider_speed_cms) / 100.0,
+            f64::from(battery_mv) / 1_000.0,
+            f64::from(snr_qdb) / 4.0
+        ),
     };
     format!("{utc},{},{fields}", e.mono_us)
 }
@@ -254,6 +281,21 @@ mod tests {
                 code: event::TARE,
                 value: -5,
             },
+            Record::Rx {
+                seq: 4_711,
+                phase: 3,
+                flags: 0x0B,
+                force: 12_345,
+                rope_angle_cdeg: -4_512,
+                altitude_dm: 4_215,
+                climb_cms: -250,
+                glider_speed_cms: 2_890,
+                battery_mv: 3_912,
+                battery_pct: 87,
+                tx_power_dbm: -9,
+                rssi_dbm: -118,
+                snr_qdb: -41,
+            },
         ];
         let expected = [
             ("imu", "utc,mono_us,ax,ay,az,gx,gy,gz", "1,-2,3,4,5,-6"),
@@ -279,6 +321,11 @@ mod tests {
                 "-97,-1.50,12,-9",
             ),
             ("events", "utc,mono_us,code,value", "2,-5"),
+            (
+                "rx",
+                "utc,mono_us,seq,phase,flags,force,angle_deg,alt_m,climb_ms,speed_ms,batt_v,batt_pct,tx_power_dbm,rssi_dbm,snr_db",
+                "4711,3,11,12345,-45.12,421.5,-2.50,28.90,3.912,87,-9,-118,-10.25",
+            ),
         ];
         for (r, (stem, header, fields)) in records.iter().zip(expected) {
             assert_eq!(file_stem(r), stem);

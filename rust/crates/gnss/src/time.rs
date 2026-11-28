@@ -22,6 +22,35 @@ pub struct UtcDateTime {
 }
 
 impl UtcDateTime {
+    /// Calendar time of a Unix timestamp (no leap seconds), or `None` before
+    /// 1970 or past year 65535.
+    #[must_use]
+    pub fn from_unix(unix_s: i64) -> Option<Self> {
+        if unix_s < 0 {
+            return None;
+        }
+        let (days, sod) = (unix_s / 86_400, unix_s % 86_400);
+        // Civil from days (H. Hinnant), March-based year.
+        let z = days + 719_468;
+        let era = z / 146_097;
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = doy - (153 * mp + 2) / 5 + 1;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = yoe + era * 400 + i64::from(month <= 2);
+        let small = |v: i64| u8::try_from(v).ok();
+        Some(Self {
+            year: u16::try_from(year).ok()?,
+            month: small(month)?,
+            day: small(day)?,
+            hour: small(sod / 3_600)?,
+            minute: small(sod / 60 % 60)?,
+            second: small(sod % 60)?,
+        })
+    }
+
     /// Seconds since 1970-01-01 UTC, or `None` for an invalid calendar value.
     #[must_use]
     pub fn to_unix(&self) -> Option<i64> {
@@ -212,6 +241,19 @@ impl PpsDiscipline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn from_unix_inverts_to_unix() {
+        for d in [
+            dt(1970, 1, 1, 0, 0, 0),
+            dt(2000, 2, 29, 23, 59, 59),
+            dt(2026, 11, 28, 17, 5, 9),
+            dt(2100, 3, 1, 12, 0, 0),
+        ] {
+            assert_eq!(UtcDateTime::from_unix(d.to_unix().unwrap()), Some(d));
+        }
+        assert_eq!(UtcDateTime::from_unix(-1), None);
+    }
 
     const fn dt(year: u16, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> UtcDateTime {
         UtcDateTime {

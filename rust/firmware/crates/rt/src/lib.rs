@@ -36,6 +36,24 @@ pub fn unix_now_us() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_micros()).unwrap_or(i64::MAX))
 }
 
+/// UTC minus monotonic time, µs, from reads close enough together to pair
+/// (a preempted attempt is retried; after a few failures the last pairing
+/// is used anyway).
+#[must_use]
+pub fn utc_offset_us() -> i64 {
+    let mut offset = 0;
+    for _ in 0..4 {
+        let before = now_us();
+        let unix = unix_now_us();
+        let after = now_us();
+        offset = unix - after;
+        if let Some(o) = winchy_gnss::clock::utc_offset_us(before, unix, after) {
+            return o;
+        }
+    }
+    offset
+}
+
 /// Sets the system (UTC) clock.
 pub fn set_unix_us(us: i64) {
     let tv = esp_idf_svc::sys::timeval {

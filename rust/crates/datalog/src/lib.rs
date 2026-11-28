@@ -9,5 +9,6 @@
 #![cfg_attr(not(test), no_std)]
 
 pub mod block;
+pub mod offload;
 pub mod record;
 pub mod ring;

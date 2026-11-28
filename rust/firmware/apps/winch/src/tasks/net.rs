@@ -1,7 +1,8 @@
 //! WiFi in the background: join the best configured network (as host
 //! `winchy`), start the dashboard on the first join, SNTP while no GNSS time
-//! exists yet, keep the link healthy and probe whether the internet (log
-//! server) is reachable for the OLED's "I".
+//! exists yet, announce the dashboard address in the log release, keep the
+//! link healthy and probe whether the internet (log server) is reachable for
+//! the OLED's "I".
 
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Mutex;
@@ -17,6 +18,7 @@ use winchy_net_esp::{Wifi, configured_networks};
 use winchy_settings::NvsStore;
 
 use crate::shared::{State, lock};
+use crate::tasks::offload;
 use crate::web;
 
 /// DHCP hostname (reachable as `http://winchy/` where the router resolves it).
@@ -38,9 +40,16 @@ fn internet_ok() -> bool {
         .is_some_and(|addr| TcpStream::connect_timeout(&addr, ONLINE_TIMEOUT).is_ok())
 }
 
-fn on_joined(wifi: &Wifi, ssid: &str, state: &State, server: &mut Option<EspHttpServer<'static>>) {
-    match wifi.ip_and_gateway() {
-        Some((ip, _)) => {
+fn on_joined(
+    wifi: &Wifi,
+    ssid: &str,
+    state: &State,
+    store: &Mutex<NvsStore>,
+    server: &mut Option<EspHttpServer<'static>>,
+) {
+    let ip = wifi.ip_and_gateway().map(|(ip, _)| ip);
+    match ip {
+        Some(ip) => {
             log::info!("net: joined '{ssid}', dashboard http://{ip}/ (host {HOSTNAME})");
         }
         None => log::info!("net: joined '{ssid}'"),
@@ -62,6 +71,10 @@ fn on_joined(wifi: &Wifi, ssid: &str, state: &State, server: &mut Option<EspHttp
             }
             Err(e) => log::warn!("net: SNTP {e:?}"),
         }
+    }
+    if let Some(ip) = ip {
+        let clock_set = lock(state).clock != ClockSource::Unset;
+        offload::announce_ip(store, &ip.to_string(), ssid, clock_set);
     }
 }
 
@@ -89,7 +102,7 @@ pub fn run(
     let mut fails = 0u32;
     loop {
         if let Some(ssid) = wifi.maintain(&networks, &mut fails) {
-            on_joined(&wifi, &ssid, state, &mut server);
+            on_joined(&wifi, &ssid, state, store, &mut server);
         }
         let online = wifi.is_up() && internet_ok();
         let changed = {

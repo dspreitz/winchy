@@ -4,12 +4,15 @@
 
 use esp_idf_svc::hal::delay::FreeRtos;
 use esp_idf_svc::hal::uart::UartDriver;
+use winchy_datalog::record::event;
+use winchy_datalog_esp::Logger;
 use winchy_geo::GeoPoint;
 use winchy_gnss::clock::{STEP_TOLERANCE_US, step_us, utc_now_us};
 use winchy_gnss::nmea::{Sentence, parse};
 use winchy_gnss::time::{ClockSource, PpsDiscipline, TimeAction, TimeFix};
 use winchy_gnss::ublox7;
 use winchy_rt::pps::PpsInput;
+use winchy_winch_logic::rx_log::{self, POSITION_PERIOD_MS};
 
 use crate::shared::{State, lock, now_ms, now_us, set_unix_us, unix_now_us};
 
@@ -42,6 +45,7 @@ struct Clock {
     fix: TimeFix,
     pps: PpsDiscipline,
     pps_locked: bool,
+    log: Logger,
 }
 
 impl Clock {
@@ -54,6 +58,7 @@ impl Clock {
                 set_unix_us(utc_s * 1_000_000);
                 lock(state).clock = ClockSource::Gnss;
                 self.pps_locked = false;
+                self.log.event(event::CLOCK, event::CLOCK_GNSS);
                 log::info!("clock: set from GNSS (was {source:?})");
             }
             TimeAction::Reject if source == ClockSource::Ntp => {
@@ -86,16 +91,27 @@ impl Clock {
         }
         if !self.pps_locked {
             self.pps_locked = true;
+            self.log.event(event::CLOCK, event::CLOCK_PPS);
             log::info!("clock: locked to 1PPS");
         }
     }
 }
 
+/// Progress already reported (log lines) and logged (data log).
+#[derive(Default)]
+struct Reported {
+    fix: bool,
+    converged: bool,
+    /// Last winch position record, ms.
+    position_ms: Option<u64>,
+}
+
 /// Applies one sentence to the shared state.
-fn on_sentence(sentence: Sentence, clock: &mut Clock, state: &State, logged: &mut (bool, bool)) {
+fn on_sentence(sentence: Sentence, clock: &mut Clock, state: &State, logged: &mut Reported) {
     match sentence {
         Sentence::Gga(g) => {
             let fix = g.quality > 0;
+            let now = now_ms();
             let mut s = lock(state);
             s.sats = g.sats;
             s.fix = fix;
@@ -105,17 +121,27 @@ fn on_sentence(sentence: Sentence, clock: &mut Clock, state: &State, logged: &mu
             }
             let converged = s.survey.is_converged();
             let (n, acc) = (s.survey.samples(), s.survey.accuracy_m());
+            let due = logged
+                .position_ms
+                .is_none_or(|t| now.saturating_sub(t) >= POSITION_PERIOD_MS);
+            let record = due
+                .then(|| rx_log::position(&s.survey, fix, g.sats))
+                .flatten();
             drop(s);
-            if fix != logged.0 {
-                logged.0 = fix;
+            if let Some(r) = record {
+                clock.log.log_now(r);
+                logged.position_ms = Some(now);
+            }
+            if fix != logged.fix {
+                logged.fix = fix;
                 log::info!(
                     "gnss: {} ({} sats)",
                     if fix { "fix" } else { "fix lost" },
                     g.sats
                 );
             }
-            if converged && !logged.1 {
-                logged.1 = true;
+            if converged && !logged.converged {
+                logged.converged = true;
                 log::info!("gnss: survey converged (n={n}, {acc:.1} m)");
             }
         }
@@ -128,7 +154,7 @@ fn on_sentence(sentence: Sentence, clock: &mut Clock, state: &State, logged: &mu
 }
 
 /// Task body.
-pub fn run(gnss: winchy_board::GnssPins, state: &State) {
+pub fn run(gnss: winchy_board::GnssPins, state: &State, log: Logger) {
     let uart = gnss.uart;
     configure(&uart);
     let mut pps = PpsInput::start(gnss.pps);
@@ -136,8 +162,9 @@ pub fn run(gnss: winchy_board::GnssPins, state: &State) {
         fix: TimeFix::default(),
         pps: PpsDiscipline::new(),
         pps_locked: false,
+        log,
     };
-    let mut logged = (false, false);
+    let mut logged = Reported::default();
     let mut line = [0u8; MAX_LINE];
     let mut len = 0;
     let mut buf = [0u8; 128];

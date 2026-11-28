@@ -1,7 +1,8 @@
 //! What the winch sends back. The link is half duplex and the rope listens
 //! for one telemetry period after each frame, so the winch answers each
 //! received telemetry frame with at most one frame: the link report when the
-//! rope asks for one, otherwise the winch position when it is due.
+//! rope asks for one, otherwise a pending cross-upload frame, otherwise the
+//! winch position when it is due.
 
 use winchy_protocol::{Frame, Message, TelemetryFlags, WinchPos};
 
@@ -11,6 +12,7 @@ use winchy_protocol::{Frame, Message, TelemetryFlags, WinchPos};
 /// whole telemetry period, so the delay costs nothing.
 pub const REPLY_GUARD_MS: u32 = 20;
 
+use crate::cross_upload::CrossUpload;
 use crate::link_stats::LinkStats;
 use crate::winch_pos::Schedule;
 
@@ -19,6 +21,8 @@ use crate::winch_pos::Schedule;
 pub struct Responder {
     stats: LinkStats,
     schedule: Schedule,
+    cross: CrossUpload,
+    upload_requested: bool,
     tx_seq: u16,
 }
 
@@ -41,11 +45,22 @@ impl Responder {
         pos: Option<WinchPos>,
     ) -> Option<Frame> {
         self.stats.on_frame(frame.seq, rssi_dbm, snr_qdb);
-        let Message::Telemetry(t) = frame.message else {
-            return None;
+        let t = match frame.message {
+            Message::Telemetry(t) => t,
+            Message::UploadCmd { nonce } => {
+                self.upload_requested |= self.cross.on_cmd(nonce, now_ms);
+                return None;
+            }
+            Message::UploadAck { nonce } => {
+                self.cross.on_ack(nonce);
+                return None;
+            }
+            _ => return None,
         };
         let message = if t.flags.contains(TelemetryFlags::REQUEST_REPORT) {
             Message::LinkReport(self.stats.report())
+        } else if let Some(m) = self.cross.next(now_ms) {
+            m
         } else {
             match pos {
                 Some(p) if self.schedule.due(now_ms) => Message::WinchPos(p),
@@ -66,6 +81,16 @@ impl Responder {
                 self.schedule.failed(now_ms);
             }
         }
+    }
+
+    /// Asks the rope to upload its log too (resent until acknowledged).
+    pub fn request_cross_upload(&mut self) {
+        self.cross.request();
+    }
+
+    /// True once after the rope asked the winch to upload its log.
+    pub fn take_upload_request(&mut self) -> bool {
+        core::mem::take(&mut self.upload_requested)
     }
 
     /// Link statistics.

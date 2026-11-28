@@ -1716,6 +1716,16 @@ name = "winchy-datalog"
 version = "0.1.0"
 
 [[package]]
+name = "winchy-datalog-esp"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "winchy-datalog",
+ "winchy-rt",
+ "winchy-storage",
+]
+
+[[package]]
 name = "winchy-fusion"
 version = "0.1.0"
 dependencies = [
@@ -1727,6 +1737,23 @@ name = "winchy-geo"
 version = "0.1.0"
 dependencies = [
  "libm",
+]
+
+[[package]]
+name = "winchy-github"
+version = "0.1.0"
+dependencies = [
+ "heapless 0.8.0",
+ "winchy-gnss",
+]
+
+[[package]]
+name = "winchy-github-esp"
+version = "0.1.0"
+dependencies = [
+ "esp-idf-svc",
+ "log",
+ "winchy-github",
 ]
 
 [[package]]
@@ -1786,6 +1813,7 @@ dependencies = [
  "winchy-bmp280",
  "winchy-board",
  "winchy-datalog",
+ "winchy-datalog-esp",
  "winchy-fusion",
  "winchy-gnss",
  "winchy-net-esp",
@@ -1817,6 +1845,7 @@ version = "0.1.0"
 dependencies = [
  "esp-idf-svc",
  "log",
+ "winchy-gnss",
 ]
 
 [[package]]
@@ -1866,10 +1895,15 @@ dependencies = [
  "log",
  "ssd1306",
  "winchy-board",
+ "winchy-datalog",
+ "winchy-datalog-esp",
  "winchy-geo",
+ "winchy-github",
+ "winchy-github-esp",
  "winchy-gnss",
  "winchy-net-esp",
  "winchy-protocol",
+ "winchy-provision",
  "winchy-rt",
  "winchy-settings",
  "winchy-sx126x",
@@ -1883,6 +1917,7 @@ version = "0.1.0"
 dependencies = [
  "heapless 0.8.0",
  "libm",
+ "winchy-datalog",
  "winchy-geo",
  "winchy-gnss",
  "winchy-protocol",

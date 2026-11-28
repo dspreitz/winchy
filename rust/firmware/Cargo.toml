@@ -38,6 +38,9 @@ winchy-net-esp = { path = "crates/net-esp" }
 winchy-provision = { path = "../crates/provision" }
 winchy-rope-logic = { path = "../crates/rope-logic" }
 winchy-datalog = { path = "../crates/datalog" }
+winchy-datalog-esp = { path = "crates/datalog-esp" }
+winchy-github = { path = "../crates/github" }
+winchy-github-esp = { path = "crates/github-esp" }
 
 [workspace.lints.rust]
 missing_docs = "warn"

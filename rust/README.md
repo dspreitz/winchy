@@ -13,7 +13,7 @@ Rewrite of the MicroPython firmware in Rust (branch `rust`). Two workspaces:
 |-------|--------------|------------|
 | `winchy-protocol` | Versioned LoRa frames (encode/decode, fixed-point), `decode_any`; `v6` = codec for MicroPython units (both directions) | — |
 | `winchy-geo` | Winch↔rope geometry on the local tangent plane | — |
-| `winchy-gnss` | UBX framing/NAV-PVT/CFG-VALSET, u-blox 7 CFG messages, NMEA, survey-in, GNSS time trust, PPS edge labelling + clock maths, baud discovery state machine | geo |
+| `winchy-gnss` | UBX framing/NAV-PVT/CFG-VALSET, u-blox 7 CFG messages, NMEA, survey-in, GNSS time trust, PPS edge labelling + clock maths (incl. preemption-safe UTC offset), baud discovery state machine | geo |
 | `winchy-fusion` | Gravity + vertical Kalman, rope angle, ISA altitude, glider speed, gyro bias | — |
 | `winchy-link` | Adaptive TX power (ADR) | — |
 | `winchy-axp2101` | AXP2101 PMU driver: rails, charger, gauge, IRQ mask | embedded-hal |
@@ -24,9 +24,10 @@ Rewrite of the MicroPython firmware in Rust (branch `rust`). Two workspaces:
 | `winchy-tbeam` | T-Beam S3 Supreme (rope) pin map + power profile | axp2101 |
 | `winchy-t3s3` | T3S3 V1.2 (winch) pin map | — |
 | `winchy-rope-logic` | Rope app decisions: shared state, telemetry, battery warning, QNH, ADR feedback, radio cycle, erase gate | protocol, link, geo, gnss, fusion |
-| `winchy-winch-logic` | Winch app decisions: link statistics/report, reply planning, winch position, OLED screen model, dashboard page + JSON | protocol, gnss, geo |
+| `winchy-winch-logic` | Winch app decisions: link statistics/report, reply planning, cross-upload, winch position, receive-log records, upload schedule/status, OLED screen model, dashboard page + JSON | protocol, gnss, geo, datalog |
 | `winchy-winch-ui` | Draws the winch screens on a 128x64 monochrome display | embedded-graphics |
-| `winchy-datalog` | Flash data-log format: timestamped records, CRC'd 4 KiB blocks with UTC offset, ring resume | — |
+| `winchy-datalog` | Flash data-log format: timestamped records (incl. the winch's received frames), CRC'd 4 KiB blocks with UTC offset, ring resume, upload selection | — |
+| `winchy-github` | Log offload to GitHub without HTTP: release/upload URLs, asset names, streaming top-level JSON scan, IP-announce line merge | gnss |
 | `winchy-provision` | Settings/secret key registry + USB console commands (secrets never echoed) | — |
 | `winchy-testkit` | Seeded PRNG for simulation tests (dev only) | — |
 
@@ -34,7 +35,9 @@ Firmware workspace: `winchy-settings` stores provisioned values in NVS and
 runs the USB console; `winchy-board` turns the board crates' pin numbers into
 ESP-IDF drivers (`RopeBoard`, `WinchBoard`); `winchy-rt` holds clocks, task
 spawning and the 1PPS edge capture; `winchy-net-esp` does WiFi/HTTPS/SNTP;
-`winchy-storage` keeps the AssistNow blob on a raw partition.
+`winchy-storage` keeps the AssistNow blob on a raw partition;
+`winchy-datalog-esp` is the data-log writer task and block reader both apps
+use; `winchy-github-esp` streams uploads to and release JSON from GitHub.
 
 `apps/rope` runs one task per sensor rate, all writing one shared
 `RopeState` (decisions live in `winchy-rope-logic`):
@@ -82,11 +85,13 @@ MicroPython); received frames are accepted in both formats.
 
 | Task | Rate | Prio | Does |
 |------|------|------|------|
-| `radio` | on RX | 9 | continuous receive; answers each telemetry frame (20 ms guard) with a link report when asked, else the winch position every 15 s; replies at 22 dBm |
-| `gnss` | 1 Hz | 7 | u-blox 7 NMEA: Stationary + SBAS setup, survey-in from GGA, clock from RMC, 1PPS discipline |
+| `radio` | on RX | 9 | continuous receive; logs every telemetry frame; answers it (20 ms guard) with a link report when asked, else a cross-upload frame, else the winch position every 15 s; replies at 22 dBm |
+| `gnss` | 1 Hz | 7 | u-blox 7 NMEA: Stationary + SBAS setup, survey-in from GGA (position logged every 15 s), clock from RMC, 1PPS discipline |
+| `logger` | on data | 6 | receive log on the 2 MB `storage` ring (same writer as the rope); erase reserve refilled except during a launch |
 | `display` | 2 Hz | 5 | SSD1306: telemetry screen while the rope talks, GPS/survey screen after 3 s silence |
 | `ws-push` | 2 Hz | 4 | pushes the dashboard snapshot to every connected WebSocket client |
-| `net` | 1/30 s | 3 | WiFi join/roam/zombie check as DHCP host `winchy`, starts the dashboard, SNTP until GNSS time, internet check (OLED "I") |
+| `net` | 1/30 s | 3 | WiFi join/roam/zombie check as DHCP host `winchy`, starts the dashboard, SNTP until GNSS time, IP announce on each join, internet check (OLED "I") |
+| `offload` | 1 Hz | 2 | uploads new log blocks to GitHub every 10 min while online, at once on the dashboard button or the rope's request, never during a launch |
 
 Dashboard: `http://<winch-ip>/` (or `http://winchy.fritz.box/` where the
 router resolves DHCP names) — the MicroPython page, fed by a WebSocket at
@@ -103,8 +108,19 @@ espflash flash --port /dev/cu.usbmodemXXXX --flash-size 4mb \
     --partition-table partitions-winch.csv target/xtensa-esp32s3-espidf/release/winchy-winch
 ```
 
-Still on the MicroPython winch only (later stages): RX log + GitHub upload
-(and the dashboard's upload button), IP announce, cross-upload, GPS aiding.
+Log offload: new blocks go up as a fresh asset
+`<session>_<hhmmss>_winch.wlog` (128 blocks = 512 KiB per asset) on the
+`logs` release of `dspreitz/winchy-logs`; only a verified upload (stored size
+== sent size) advances the uploaded-up-to mark (NVS `up_seq`). Assets are
+plain data-log blocks: `cat *_winch.wlog > winch.bin` and run
+`winchy-logdump winch.bin out/` (`rx.csv`, `gnss.csv`, `events.csv`). Each
+WiFi join rewrites the `winch:` line of the release description with a
+tappable dashboard link. The dashboard button also asks the rope to upload
+(`UploadCmd`, resent until `UploadAck`); an `UploadCmd` from the rope starts
+an upload here (the Rust rope does not upload yet and leaves `UploadCmd`
+unanswered). Needs `github_token` (console).
+
+Still on the MicroPython winch only (later stage): GPS aiding.
 
 Layering: logic crates never touch hardware. Drivers only see
 `embedded-hal` traits; only a board crate knows pins and PMU rails; the

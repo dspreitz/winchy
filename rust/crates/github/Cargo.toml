@@ -1,0 +1,15 @@
+[package]
+name = "winchy-github"
+description = "GitHub log offload: release URLs, asset names, streaming JSON scan, IP announce"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+heapless = "0.8"
+winchy-gnss = { path = "../gnss" }
+
+[lints]
+workspace = true

@@ -1,6 +1,7 @@
 //! Dashboard server: the page at `/`, the JSON snapshot at `/data` (curl,
-//! debugging) and a WebSocket at `/ws` to which the snapshot is pushed every
-//! [`PUSH_MS`] ms (content and page in `winch-logic::dashboard`).
+//! debugging), `POST /upload` (log upload here and on the rope) and a
+//! WebSocket at `/ws` to which the snapshot is pushed every [`PUSH_MS`] ms
+//! (content and page in `winch-logic::dashboard`).
 
 use std::sync::{Arc, Mutex};
 
@@ -13,6 +14,7 @@ use esp_idf_svc::sys::EspError;
 use esp_idf_svc::ws::FrameType;
 use winchy_gnss::time::ClockSource;
 use winchy_winch_logic::dashboard::{PAGE, PUSH_MS, TimeOfDay, json};
+use winchy_winch_logic::upload::UploadStatus;
 
 use crate::shared::{State, lock, now_ms, spawn, unix_now_us};
 
@@ -45,6 +47,21 @@ pub fn start(state: &State) -> Result<EspHttpServer<'static>, EspIOError> {
         let j = snapshot(&s);
         req.into_response(200, None, &[("Content-Type", "application/json")])?
             .write_all(j.as_bytes())
+    })?;
+    let s = state.clone();
+    server.fn_handler("/upload", Method::Post, move |req| {
+        {
+            let mut st = lock(&s);
+            // A click while an upload runs is ignored.
+            if st.upload != UploadStatus::Uploading {
+                st.request.local = true;
+                st.request.ask_rope = true;
+                st.upload = UploadStatus::Uploading;
+            }
+        }
+        log::info!("web: log upload requested");
+        req.into_response(200, None, &[("Content-Type", "text/plain")])?
+            .write_all(b"upload queued")
     })?;
     let clients: Arc<Mutex<Vec<EspHttpWsDetachedSender>>> = Arc::default();
     let c = clients.clone();

@@ -83,6 +83,36 @@ pub enum Record {
         /// Our TX power at the time, dBm.
         tx_power_dbm: i8,
     },
+    /// Telemetry frame received from the rope (winch log): the frame's
+    /// fields as sent plus how it arrived.
+    Rx {
+        /// Frame sequence number.
+        seq: u16,
+        /// Tow phase (wire value).
+        phase: u8,
+        /// Telemetry flags (wire value).
+        flags: u8,
+        /// Rope force, 0.1 N (raw counts if uncalibrated).
+        force: i32,
+        /// Rope angle above horizontal, 0.01 deg.
+        rope_angle_cdeg: i16,
+        /// Rope altitude AMSL, 0.1 m.
+        altitude_dm: i32,
+        /// Climb rate, cm/s.
+        climb_cms: i16,
+        /// Glider speed estimate, cm/s.
+        glider_speed_cms: u16,
+        /// Rope battery, mV.
+        battery_mv: u16,
+        /// Rope battery, percent (255 = unknown).
+        battery_pct: u8,
+        /// Rope TX power, dBm.
+        tx_power_dbm: i8,
+        /// RSSI at the winch, dBm.
+        rssi_dbm: i16,
+        /// SNR at the winch, 0.25 dB.
+        snr_qdb: i8,
+    },
     /// Discrete event (see [`event`]).
     Event {
         /// Event code.
@@ -107,6 +137,7 @@ impl Record {
             Self::Power { .. } => 5,
             Self::Link { .. } => 6,
             Self::Event { .. } => 7,
+            Self::Rx { .. } => 8,
         }
     }
 
@@ -174,6 +205,34 @@ impl Record {
                 w.put(&[code]);
                 w.put(&value.to_le_bytes());
             }
+            Self::Rx {
+                seq,
+                phase,
+                flags,
+                force,
+                rope_angle_cdeg,
+                altitude_dm,
+                climb_cms,
+                glider_speed_cms,
+                battery_mv,
+                battery_pct,
+                tx_power_dbm,
+                rssi_dbm,
+                snr_qdb,
+            } => {
+                w.put(&seq.to_le_bytes());
+                w.put(&[phase, flags]);
+                w.put(&force.to_le_bytes());
+                w.put(&rope_angle_cdeg.to_le_bytes());
+                w.put(&altitude_dm.to_le_bytes());
+                w.put(&climb_cms.to_le_bytes());
+                w.put(&glider_speed_cms.to_le_bytes());
+                w.put(&battery_mv.to_le_bytes());
+                w.put(&[battery_pct]);
+                w.put(&tx_power_dbm.to_le_bytes());
+                w.put(&rssi_dbm.to_le_bytes());
+                w.put(&snr_qdb.to_le_bytes());
+            }
         }
         w.len
     }
@@ -187,6 +246,7 @@ impl Record {
             3 | 5 => 6,
             4 => 28,
             6 | 7 => 5,
+            8 => 25,
             _ => return None,
         })
     }
@@ -239,6 +299,21 @@ impl Record {
                 loss_pct: r.byte(),
                 tx_power_dbm: i8::from_le_bytes(r.take()),
             },
+            8 => Self::Rx {
+                seq: u16::from_le_bytes(r.take()),
+                phase: r.byte(),
+                flags: r.byte(),
+                force: i32::from_le_bytes(r.take()),
+                rope_angle_cdeg: i16::from_le_bytes(r.take()),
+                altitude_dm: i32::from_le_bytes(r.take()),
+                climb_cms: i16::from_le_bytes(r.take()),
+                glider_speed_cms: u16::from_le_bytes(r.take()),
+                battery_mv: u16::from_le_bytes(r.take()),
+                battery_pct: r.byte(),
+                tx_power_dbm: i8::from_le_bytes(r.take()),
+                rssi_dbm: i16::from_le_bytes(r.take()),
+                snr_qdb: i8::from_le_bytes(r.take()),
+            },
             _ => Self::Event {
                 code: r.byte(),
                 value: i32::from_le_bytes(r.take()),
@@ -282,7 +357,7 @@ mod tests {
 
     use super::*;
 
-    pub(crate) fn samples() -> [Record; 7] {
+    pub(crate) fn samples() -> [Record; 8] {
         [
             Record::Imu {
                 accel: [100, -200, 16_384],
@@ -320,6 +395,21 @@ mod tests {
                 code: event::TARE,
                 value: -139_983,
             },
+            Record::Rx {
+                seq: 65_534,
+                phase: 3,
+                flags: 0x0B,
+                force: -123_456,
+                rope_angle_cdeg: -4_512,
+                altitude_dm: 4_215,
+                climb_cms: -250,
+                glider_speed_cms: 2_890,
+                battery_mv: 3_912,
+                battery_pct: 255,
+                tx_power_dbm: -9,
+                rssi_dbm: -118,
+                snr_qdb: -40,
+            },
         ]
     }
 
@@ -336,13 +426,13 @@ mod tests {
     #[test]
     fn kinds_are_distinct_and_stable() {
         let kinds = samples().map(|r| r.kind());
-        assert_eq!(kinds, [1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(kinds, [1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
     #[test]
     fn compact_sizes() {
         let lens = samples().map(|r| Record::payload_len(r.kind()).unwrap());
-        assert_eq!(lens, [12, 4, 6, 28, 6, 5, 5]);
+        assert_eq!(lens, [12, 4, 6, 28, 6, 5, 5, 25]);
         assert!(lens.iter().all(|&l| l <= MAX_PAYLOAD));
     }
 

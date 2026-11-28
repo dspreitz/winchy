@@ -361,6 +361,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "winchy-github"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "winchy-gnss",
+]
+
+[[package]]
 name = "winchy-gnss"
 version = "0.1.0"
 dependencies = [
@@ -445,6 +453,7 @@ version = "0.1.0"
 dependencies = [
  "heapless",
  "libm",
+ "winchy-datalog",
  "winchy-geo",
  "winchy-gnss",
  "winchy-protocol",

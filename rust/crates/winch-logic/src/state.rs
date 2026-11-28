@@ -4,6 +4,8 @@ use winchy_gnss::survey::{SurveyConfig, SurveyIn};
 use winchy_gnss::time::ClockSource;
 use winchy_protocol::Telemetry;
 
+use crate::upload::UploadStatus;
+
 /// The latest telemetry frame and how it arrived.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RxTelemetry {
@@ -34,6 +36,19 @@ pub struct WinchState {
     pub clock: ClockSource,
     /// Log server reachable (WiFi stage; false until then).
     pub online: bool,
+    /// Outcome of the last log upload.
+    pub upload: UploadStatus,
+    /// Pending upload requests.
+    pub request: UploadRequest,
+}
+
+/// Upload requests between the tasks (web and radio set, net and radio take).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct UploadRequest {
+    /// Upload the log now (dashboard button or the rope's cross-upload).
+    pub local: bool,
+    /// Ask the rope to upload its log too (dashboard button).
+    pub ask_rope: bool,
 }
 
 impl WinchState {
@@ -49,6 +64,11 @@ impl WinchState {
             survey: SurveyIn::new(SurveyConfig::default()),
             clock: ClockSource::Unset,
             online: false,
+            upload: UploadStatus::Idle,
+            request: UploadRequest {
+                local: false,
+                ask_rope: false,
+            },
         }
     }
 }

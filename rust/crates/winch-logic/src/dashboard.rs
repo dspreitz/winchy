@@ -2,7 +2,8 @@
 //! renders the JSON snapshot the winch pushes twice a second. Page and JSON
 //! fields are the MicroPython winch's, so the phone view stays the same.
 //! The page sends "hello" when the socket opens: ESP-IDF 5.5 does not call
-//! the server's handler for the handshake itself.
+//! the server's handler for the handshake itself. The upload button POSTs
+//! `/upload`; the snapshot's `upstatus` reports how it went.
 
 use core::fmt::Write as _;
 
@@ -40,8 +41,13 @@ body{font-family:sans-serif;background:#111;color:#eee;margin:0;text-align:cente
 <div class=cell><div class=lbl>BATT</div><div id=batt class=big>--</div><div id=battsub class=lbl>--</div></div></div>
 <div id=link class=lbl>link --</div>
 <div id=winch class=lbl>winch GPS --</div>
+<button id=ulbtn onclick=ul() style="font-size:5vw;padding:12px;margin:8px 2px;width:96%;background:#235;color:#eee;border:1px solid #8ac;border-radius:6px">Upload log to GitHub</button>
+<div id=ulmsg class=lbl>&nbsp;</div>
 <script>
 var last=Date.now();var ws;
+var UPLBL={uploading:'uploading…',ok:'✓ upload verified',unverified:'⚠ uploaded, NOT verified',fail:'✗ upload failed',nodata:'nothing new to upload'};
+function ul(){ulmsg.textContent='uploading…';
+ fetch('/upload',{method:'POST'}).catch(function(e){ulmsg.textContent='✗ upload error';});}
 function render(d){
  last=Date.now();document.body.className='';
  phase.textContent=d.phase;
@@ -57,6 +63,7 @@ function render(d){
  ropedot.style.background=d.rope?'#1c1':'#c33';
  tdot.style.background=d.tsync?'#1c1':'#c33';
  clock.textContent=d.time+' UTC';
+ if(d.upstatus){ulmsg.textContent=UPLBL[d.upstatus]||d.upstatus;}
 }
 function connect(){
  ws=new WebSocket('ws://'+location.host+'/ws');
@@ -172,8 +179,7 @@ fn write_json(
             .push_str(r#""time":"--:--:--","#)
             .map_err(|()| core::fmt::Error)?,
     }
-    j.push_str(r#""upstatus":""}"#)
-        .map_err(|()| core::fmt::Error)
+    write!(j, r#""upstatus":"{}"}}"#, state.upload.as_str())
 }
 
 #[cfg(test)]

@@ -115,3 +115,63 @@ fn non_telemetry_frames_are_counted_but_not_answered() {
     assert_eq!(r.on_frame(&f, -55, 30, 0, Some(POS)), None);
     assert_eq!(r.stats().received(), 1);
 }
+
+fn upload_cmd(seq: u16, nonce: u8) -> Frame {
+    Frame {
+        seq,
+        message: Message::UploadCmd { nonce },
+    }
+}
+
+#[test]
+fn a_rope_upload_cmd_is_acked_in_the_next_reply_slot_and_requests_one_upload() {
+    let mut r = Responder::new();
+    assert_eq!(r.on_frame(&upload_cmd(1, 3), -55, 30, 0, None), None);
+    assert!(r.take_upload_request());
+    assert!(!r.take_upload_request(), "taken once");
+    let reply = r
+        .on_frame(&telemetry(2, 0), -55, 30, 10, Some(POS))
+        .unwrap();
+    assert_eq!(reply.message, Message::UploadAck { nonce: 3 });
+    r.on_frame(&upload_cmd(3, 3), -55, 30, 500, None);
+    assert!(!r.take_upload_request(), "resend of the same request");
+}
+
+#[test]
+fn a_cross_upload_request_goes_out_until_the_rope_acks() {
+    let mut r = Responder::new();
+    r.request_cross_upload();
+    let reply = r.on_frame(&telemetry(1, 0), -55, 30, 0, None).unwrap();
+    let Message::UploadCmd { nonce } = reply.message else {
+        panic!("{reply:?}");
+    };
+    r.on_frame(
+        &Frame {
+            seq: 2,
+            message: Message::UploadAck { nonce },
+        },
+        -55,
+        30,
+        100,
+        None,
+    );
+    assert_eq!(r.on_frame(&telemetry(3, 0), -55, 30, 5_000, None), None);
+}
+
+#[test]
+fn a_report_request_beats_the_cross_upload() {
+    let mut r = Responder::new();
+    r.request_cross_upload();
+    let reply = r
+        .on_frame(
+            &telemetry(1, TelemetryFlags::REQUEST_REPORT),
+            -55,
+            30,
+            0,
+            None,
+        )
+        .unwrap();
+    assert!(matches!(reply.message, Message::LinkReport(_)));
+    let reply = r.on_frame(&telemetry(2, 0), -55, 30, 500, None).unwrap();
+    assert!(matches!(reply.message, Message::UploadCmd { .. }));
+}

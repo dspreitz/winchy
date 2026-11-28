@@ -1,16 +1,18 @@
-//! LoRa: continuous receive; every telemetry frame is answered at once with
-//! at most one frame (link report or winch position), while the rope listens.
+//! LoRa: continuous receive; every telemetry frame is logged and answered at
+//! once with at most one frame (link report, cross-upload frame or winch
+//! position), while the rope listens.
 
 use esp_idf_svc::hal::delay::{Ets, FreeRtos};
 use esp_idf_svc::hal::gpio::{Input, Output, PinDriver};
 use esp_idf_svc::hal::spi::{SpiDeviceDriver, SpiDriver};
+use winchy_datalog_esp::Logger;
 use winchy_protocol::{Frame, Message, decode_any};
 use winchy_sx126x::{ChipConfig, IrqFlags, LoraConfig, Sx126x};
 use winchy_winch_logic::responder::{REPLY_GUARD_MS, Responder};
 use winchy_winch_logic::state::RxTelemetry;
-use winchy_winch_logic::winch_pos;
+use winchy_winch_logic::{rx_log, winch_pos};
 
-use crate::shared::{State, lock, now_ms};
+use crate::shared::{State, lock, now_ms, now_us};
 
 /// TX of a short frame takes ~30 ms at SF7/BW250; give up after this, ms.
 const TX_TIMEOUT_MS: u64 = 300;
@@ -71,7 +73,7 @@ fn send(radio: &mut Radio, dio1: &PinDriver<'static, Input>, reply: &Frame) -> b
 }
 
 /// Task body.
-pub fn run(pins: winchy_board::LoraPins, state: &State) {
+pub fn run(pins: winchy_board::LoraPins, state: &State, log: &Logger) {
     let mut radio = Sx126x::new(pins.spi, pins.busy, pins.reset, Ets);
     if let Err(e) = radio.init(&ChipConfig::LILYGO, &LoraConfig::WINCHY) {
         log::error!("radio: SX1262 init {e:?}");
@@ -93,6 +95,7 @@ pub fn run(pins: winchy_board::LoraPins, state: &State) {
             FreeRtos::delay_ms(2);
             continue;
         };
+        let rx_us = now_us();
         if !flags.any(IrqFlags::RX_DONE) || flags.any(IrqFlags::CRC_ERR | IrqFlags::HEADER_ERR) {
             continue;
         }
@@ -105,13 +108,26 @@ pub fn run(pins: winchy_board::LoraPins, state: &State) {
         };
         let now = now_ms();
         let (rssi, snr) = (info.status.rssi_dbm, info.status.snr_qdb);
-        let pos = {
-            let s = lock(state);
-            winch_pos::build(&s.survey, s.fix)
+        let (pos, ask_rope) = {
+            let mut s = lock(state);
+            let ask = core::mem::take(&mut s.request.ask_rope);
+            (winch_pos::build(&s.survey, s.fix), ask)
         };
+        if ask_rope {
+            responder.request_cross_upload();
+            log::info!("radio: asking the rope to upload its log too");
+        }
+        if let Message::Telemetry(t) = &frame.message {
+            log.log(rx_us, rx_log::record(frame.seq, t, rssi, snr));
+        }
         let reply = responder.on_frame(&frame, rssi, snr, now, pos);
+        let upload = responder.take_upload_request();
+        if upload {
+            log::info!("radio: the rope asks for a log upload");
+        }
         {
             let mut s = lock(state);
+            s.request.local |= upload;
             if let Message::Telemetry(telemetry) = frame.message {
                 s.telemetry = Some(RxTelemetry {
                     telemetry,
