@@ -4,6 +4,8 @@ use esp_idf_svc::hal::delay::{Ets, FreeRtos};
 use esp_idf_svc::hal::gpio::{Input, PinDriver};
 use winchy_protocol::Message;
 use winchy_rope_logic::radio::{RadioConfig, RadioLink};
+use winchy_rope_logic::reply_stats::{ReplyStats, Summary};
+use winchy_rt::edge::{EdgeInput, Line};
 use winchy_sx126x::{ChipConfig, IrqFlags, LoraConfig, Sx126x};
 
 use winchy_datalog::record::Record;
@@ -13,6 +15,8 @@ use crate::tasks::logger::Logger;
 
 /// TX of a 24-byte frame takes ~40 ms at SF7/BW250; give up after this, ms.
 const TX_TIMEOUT_MS: u64 = 300;
+/// Reply-timing summary in the log this often, ms.
+const STATS_EVERY_MS: u64 = 60_000;
 
 type Radio = Sx126x<
     esp_idf_svc::hal::spi::SpiDeviceDriver<'static, esp_idf_svc::hal::spi::SpiDriver<'static>>,
@@ -21,32 +25,57 @@ type Radio = Sx126x<
     Ets,
 >;
 
-/// Reads and clears pending IRQs if DIO1 is up.
-fn take_irq(radio: &mut Radio, dio1: &PinDriver<'static, Input>) -> Option<IrqFlags> {
-    if dio1.is_low() {
+/// Reads and clears pending IRQs if DIO1 is up, with the µs time DIO1 rose.
+fn take_irq(radio: &mut Radio, dio1: &mut EdgeInput) -> Option<(IrqFlags, i64)> {
+    if !dio1.is_high() {
         return None;
     }
     let flags = radio.irq_status().ok()?;
     let _ = radio.clear_irq(flags);
-    Some(flags)
+    let t = dio1.poll().unwrap_or_else(now_us);
+    Some((flags, t))
 }
 
-fn wait_tx_done(radio: &mut Radio, dio1: &PinDriver<'static, Input>) -> bool {
+/// Waits for `TX_DONE`; its µs time.
+fn wait_tx_done(radio: &mut Radio, dio1: &mut EdgeInput) -> Option<i64> {
     let start = now_ms();
     while now_ms() - start < TX_TIMEOUT_MS {
-        if take_irq(radio, dio1).is_some_and(|f| f.any(IrqFlags::TX_DONE)) {
-            return true;
+        if let Some((flags, t)) = take_irq(radio, dio1)
+            && flags.any(IrqFlags::TX_DONE)
+        {
+            return Some(t);
         }
         FreeRtos::delay_ms(2);
     }
-    false
+    None
+}
+
+/// Milliseconds with one decimal, "-" if unknown.
+fn ms(us: Option<f64>) -> String {
+    us.map_or_else(|| "-".to_owned(), |us| format!("{:.1}", us / 1_000.0))
+}
+
+fn log_summary(s: &Summary) {
+    log::info!(
+        "reply: n {} min {} p50 {} p95 {} max {} mean {} sd {} ms | reports {}/{}",
+        s.replies,
+        ms(s.min_us.map(f64::from)),
+        ms(s.p50_us.map(f64::from)),
+        ms(s.p95_us.map(f64::from)),
+        ms(s.max_us.map(f64::from)),
+        ms(s.mean_us),
+        ms(s.stddev_us),
+        s.reports,
+        s.requests,
+    );
 }
 
 /// Listens until `until_ms`, handing every good frame to the link logic.
 fn listen(
     radio: &mut Radio,
-    dio1: &PinDriver<'static, Input>,
+    dio1: &mut EdgeInput,
     link: &mut RadioLink,
+    replies: &mut ReplyStats,
     state: &State,
     logger: &Logger,
     until_ms: u64,
@@ -56,7 +85,7 @@ fn listen(
     }
     let mut buf = [0u8; 255];
     while now_ms() < until_ms {
-        let Some(flags) = take_irq(radio, dio1) else {
+        let Some((flags, rx_us)) = take_irq(radio, dio1) else {
             FreeRtos::delay_ms(5);
             continue;
         };
@@ -72,6 +101,9 @@ fn listen(
             let mut s = lock(state);
             (link.on_rx(frame, now_ms(), &mut s), s.link.tx_power_dbm)
         };
+        if msg.is_some() {
+            replies.on_reply(rx_us, matches!(msg, Some(Message::LinkReport(_))));
+        }
         if let Some(Message::LinkReport(r)) = msg {
             logger.log(
                 t,
@@ -114,7 +146,9 @@ pub fn run(pins: winchy_board::LoraPins, state: &State, logger: &Logger) {
         log::error!("radio: SX1262 init {e:?}");
         return;
     }
-    let dio1 = pins.dio1;
+    let mut dio1 = EdgeInput::start(pins.dio1, Line::LoraDio1);
+    let mut replies = ReplyStats::new();
+    let mut summary_ms = now_ms();
     let cfg = RadioConfig::default();
     log::info!("radio: SX1262 up, telemetry as {:?}", cfg.wire);
     let mut link = RadioLink::new(cfg);
@@ -140,17 +174,25 @@ pub fn run(pins: winchy_board::LoraPins, state: &State, logger: &Logger) {
             }
         }
         match radio.transmit(&out[..plan.len]) {
-            Ok(()) if wait_tx_done(&mut radio, &dio1) => {
-                let mut s = lock(state);
-                s.link.tx_count = s.link.tx_count.wrapping_add(1);
-            }
-            Ok(()) => log::warn!("radio: no TX_DONE (seq {})", plan.seq),
+            Ok(()) => match wait_tx_done(&mut radio, &mut dio1) {
+                Some(t) => {
+                    replies.on_tx_done(t, plan.report_requested);
+                    let mut s = lock(state);
+                    s.link.tx_count = s.link.tx_count.wrapping_add(1);
+                }
+                None => log::warn!("radio: no TX_DONE (seq {})", plan.seq),
+            },
             Err(e) => log::warn!("radio: tx {e:?}"),
+        }
+        if now_ms() - summary_ms >= STATS_EVERY_MS {
+            summary_ms = now_ms();
+            log_summary(&replies.take());
         }
         listen(
             &mut radio,
-            &dio1,
+            &mut dio1,
             &mut link,
+            &mut replies,
             state,
             logger,
             start + u64::from(plan.listen_ms),

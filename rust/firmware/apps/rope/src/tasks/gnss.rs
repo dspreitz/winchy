@@ -18,7 +18,7 @@ use winchy_gnss::ubx::{
 };
 use winchy_rope_logic::geometry::winch_geometry;
 use winchy_rope_logic::last_fix::LastFixSaver;
-use winchy_rt::pps::PpsInput;
+use winchy_rt::edge::{EdgeInput, Line};
 use winchy_settings::NvsStore;
 use winchy_storage::MgaCache;
 
@@ -166,7 +166,7 @@ impl Clock {
         }
     }
 
-    fn on_poll(&mut self, pps: &mut PpsInput, logger: &Logger) {
+    fn on_poll(&mut self, pps: &mut EdgeInput, logger: &Logger) {
         let Some(edge_us) = pps.poll() else {
             return;
         };
@@ -207,7 +207,7 @@ pub fn run(
     // Solutions queued while feeding are seconds old; they must not set the
     // clock or arm the PPS label.
     let _ = lock(uart).clear_rx();
-    let mut pps = PpsInput::start(pps);
+    let mut pps = EdgeInput::start(pps, Line::Pps);
 
     let mut clock = Clock {
         fix: TimeFix::default(),

@@ -1,8 +1,8 @@
 //! Runtime helpers shared by the rope and winch firmware: monotonic and UTC
 //! clocks, named/prioritised task spawning, poison-tolerant locking and the
-//! 1PPS edge capture ([`pps`]).
+//! edge capture for 1PPS and the LoRa IRQ line ([`edge`]).
 
-pub mod pps;
+pub mod edge;
 
 use std::ffi::CStr;
 use std::sync::{Mutex, MutexGuard, PoisonError};

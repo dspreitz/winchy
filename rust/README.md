@@ -23,7 +23,7 @@ Rewrite of the MicroPython firmware in Rust (branch `rust`). Two workspaces:
 | `winchy-sx126x` | SX1262 LoRa radio: init/calibration, TX, continuous RX, IRQ, packet status | embedded-hal |
 | `winchy-tbeam` | T-Beam S3 Supreme (rope) pin map + power profile | axp2101 |
 | `winchy-t3s3` | T3S3 V1.2 (winch) pin map | — |
-| `winchy-rope-logic` | Rope app decisions: shared state, telemetry, battery warning, QNH, ADR feedback, radio cycle (incl. cross-upload frames), erase gate, upload timing | protocol, link, geo, gnss, fusion, datalog |
+| `winchy-rope-logic` | Rope app decisions: shared state, telemetry, battery warning, QNH, ADR feedback, radio cycle (incl. cross-upload frames), reply timing (latency/jitter, answered reports), erase gate, upload timing | protocol, link, geo, gnss, fusion, datalog |
 | `winchy-winch-logic` | Winch app decisions: link statistics/report, reply planning, winch position, receive-log records, GPS aiding cache, launch-active upload pause, OLED screen model, dashboard page + JSON | protocol, link, gnss, geo, datalog |
 | `winchy-winch-ui` | Draws the winch screens on a 128x64 monochrome display | embedded-graphics |
 | `winchy-datalog` | Flash data-log format: timestamped records (incl. the winch's received frames), CRC'd 4 KiB blocks with UTC offset, ring resume, upload selection, upload timer + status | — |
@@ -35,7 +35,7 @@ Rewrite of the MicroPython firmware in Rust (branch `rust`). Two workspaces:
 Firmware workspace: `winchy-settings` stores provisioned values in NVS and
 runs the USB console; `winchy-board` turns the board crates' pin numbers into
 ESP-IDF drivers (`RopeBoard`, `WinchBoard`); `winchy-rt` holds clocks, task
-spawning and the 1PPS edge capture; `winchy-net-esp` does WiFi/HTTPS/SNTP;
+spawning and the µs edge capture (1PPS, LoRa DIO1); `winchy-net-esp` does WiFi/HTTPS/SNTP;
 `winchy-storage` keeps the AssistNow blob on a raw partition;
 `winchy-datalog-esp` is the data-log writer task and block reader both apps
 use; `winchy-github-esp` streams uploads to and release JSON from GitHub;
@@ -48,7 +48,7 @@ use; `winchy-github-esp` streams uploads to and release JSON from GitHub;
 | Task | Rate | Prio | Does |
 |------|------|------|------|
 | `imu` | 50 Hz | 10 | gyro bias, gravity Kalman, rope angle + rate, glider speed |
-| `radio` | 2 Hz | 9 | ADR, telemetry (a pending `UploadAck` replaces one frame), listens for link reports / winch position / `UploadCmd` |
+| `radio` | 2 Hz | 9 | ADR, telemetry (a pending `UploadAck` replaces one frame), listens for link reports / winch position / `UploadCmd`; logs the reply timing every 60 s (`reply:` line) |
 | `force` | 10 SPS | 8 | offset calibration + tare, periodic recalibration while idle |
 | `logger` | — | 6 | packs every measurement into the flash data log (`storage` partition) |
 | `gnss` | 10 Hz | 7 | baud discovery, NAV-PVT, GNSS time, 1PPS clock discipline, winch geometry |
@@ -127,6 +127,33 @@ an upload here. Needs `github_token` (console).
 
 GPS aiding was the last feature only the MicroPython winch had (its HTTP
 Date time fallback for networks that block NTP is not ported).
+
+## Measurements: Rust vs MicroPython winch (2026-11-29)
+
+Reply time as the rope measures it (`reply:` log line): from the end of its
+telemetry frame (`TX_DONE`, DIO1 edge) to the end of the winch's answer
+(`RX_DONE`). Units side by side, same rope firmware (v6 wire for the
+MicroPython winch). WiFi load: 3 WebSocket clients, 2 threads hammering
+`/data`, a page load per second.
+
+| | Rust quiet | Rust WiFi load | MicroPython quiet | MicroPython WiFi load |
+|---|---|---|---|---|
+| reply p50 | 48 ms | 50-51 ms | 87-88 ms | 127-145 ms |
+| reply p95 | 49-61 ms | 61-66 ms | >= 255 ms | >= 245 ms |
+| reply max | 68-76 ms | 74-85 ms | 361-542 ms | 386-435 ms |
+| jitter (sd) | 4-5 ms | 5-7 ms | 53-94 ms | 53-83 ms |
+| link reports answered | 100 % | 100 % | 94-98 % | 87-94 % |
+| `/data` under load | — | 28.8/s, p50 59 ms | — | 6.0/s, p50 269 ms |
+
+(p95 >= 255 ms: beyond the histogram range. Rust's 48 ms include the
+intentional 20 ms reply guard.) One-hour soak of both Rust units: no reset,
+3138/3173 link reports (98.9 %), reply p50 47-48 ms, max 88 ms, 121/121
+dashboard polls, 5 rope and 6 winch log uploads.
+
+The measurements found two bugs (both fixed): `sync_channel`'s spinning
+`try_send` livelocked the rope's IMU task against the logger (task-watchdog
+reset, see `winchy-queue`), and the winch's WebSocket pusher deadlocked the
+HTTP server under load.
 
 Layering: logic crates never touch hardware. Drivers only see
 `embedded-hal` traits; only a board crate knows pins and PMU rails; the

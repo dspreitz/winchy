@@ -14,7 +14,7 @@ use winchy_gnss::clock::{STEP_TOLERANCE_US, step_us, utc_now_us};
 use winchy_gnss::nmea::{Sentence, parse};
 use winchy_gnss::time::{ClockSource, PpsDiscipline, TimeAction, TimeFix, gps_week_tow_ms};
 use winchy_gnss::ublox7;
-use winchy_rt::pps::PpsInput;
+use winchy_rt::edge::{EdgeInput, Line};
 use winchy_settings::NvsStore;
 use winchy_winch_logic::aid::{self, AidPosition, AidSaver};
 use winchy_winch_logic::rx_log::{self, POSITION_PERIOD_MS};
@@ -145,7 +145,7 @@ impl Clock {
         }
     }
 
-    fn on_poll(&mut self, pps: &mut PpsInput) {
+    fn on_poll(&mut self, pps: &mut EdgeInput) {
         let Some(edge_us) = pps.poll() else {
             return;
         };
@@ -239,7 +239,7 @@ pub fn run(gnss: winchy_board::GnssPins, state: &State, store: &Mutex<NvsStore>,
         saver: AidSaver::new(cached),
         time_done: false,
     };
-    let mut pps = PpsInput::start(gnss.pps);
+    let mut pps = EdgeInput::start(gnss.pps, Line::Pps);
     let mut clock = Clock {
         fix: TimeFix::default(),
         pps: PpsDiscipline::new(),

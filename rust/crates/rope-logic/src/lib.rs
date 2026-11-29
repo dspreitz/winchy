@@ -16,5 +16,6 @@ pub mod motion;
 pub mod offload;
 pub mod qnh;
 pub mod radio;
+pub mod reply_stats;
 pub mod state;
 pub mod telemetry;
