@@ -238,6 +238,25 @@ impl PpsDiscipline {
     }
 }
 
+/// GPS minus UTC, s (constant since 2017; no new leap second announced).
+pub const GPS_LEAP_S: i64 = 18;
+/// Unix time of the GPS epoch (1980-01-06 00:00:00 UTC), s.
+pub const GPS_EPOCH_UNIX_S: i64 = 315_964_800;
+
+/// GPS week (full, not rolled over) and time of week in ms of a Unix time,
+/// or `None` before the GPS epoch.
+#[must_use]
+pub fn gps_week_tow_ms(unix_s: i64) -> Option<(u16, u32)> {
+    const WEEK_S: i64 = 604_800;
+    let gps_s = unix_s - GPS_EPOCH_UNIX_S + GPS_LEAP_S;
+    if gps_s < 0 {
+        return None;
+    }
+    let week = u16::try_from(gps_s / WEEK_S).ok()?;
+    let tow_ms = u32::try_from(gps_s % WEEK_S * 1_000).ok()?;
+    Some((week, tow_ms))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,5 +407,13 @@ mod tests {
         let mut t = TimeFix::default();
         assert_eq!(t.decide(Ntp, 1003, 1000, 0), Set);
         assert_eq!(t.decide(Ntp, 1000 - 2220, 1000, 0), Reject);
+    }
+
+    #[test]
+    fn gps_week_and_tow_include_the_leap_seconds() {
+        // 2026-11-29 12:00:00 UTC, checked with Python (winch_app.py::_utc_to_gps).
+        assert_eq!(gps_week_tow_ms(1_795_953_600), Some((2447, 43_218_000)));
+        assert_eq!(gps_week_tow_ms(GPS_EPOCH_UNIX_S - GPS_LEAP_S), Some((0, 0)));
+        assert_eq!(gps_week_tow_ms(0), None);
     }
 }

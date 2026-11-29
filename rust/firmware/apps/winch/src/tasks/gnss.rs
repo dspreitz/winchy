@@ -1,6 +1,9 @@
 //! GNSS (interim u-blox 7, NMEA at 9600 baud): fixed-base receiver setup,
-//! survey-in of the parked winch from GGA, the system clock from RMC with
-//! defensive adoption, and 1PPS discipline of that clock.
+//! cold-start aiding (cached position at boot, NTP time once), survey-in of
+//! the parked winch from GGA, the system clock from RMC with defensive
+//! adoption, and 1PPS discipline of that clock.
+
+use std::sync::Mutex;
 
 use esp_idf_svc::hal::delay::FreeRtos;
 use esp_idf_svc::hal::uart::UartDriver;
@@ -9,9 +12,11 @@ use winchy_datalog_esp::Logger;
 use winchy_geo::GeoPoint;
 use winchy_gnss::clock::{STEP_TOLERANCE_US, step_us, utc_now_us};
 use winchy_gnss::nmea::{Sentence, parse};
-use winchy_gnss::time::{ClockSource, PpsDiscipline, TimeAction, TimeFix};
+use winchy_gnss::time::{ClockSource, PpsDiscipline, TimeAction, TimeFix, gps_week_tow_ms};
 use winchy_gnss::ublox7;
 use winchy_rt::pps::PpsInput;
+use winchy_settings::NvsStore;
+use winchy_winch_logic::aid::{self, AidPosition, AidSaver};
 use winchy_winch_logic::rx_log::{self, POSITION_PERIOD_MS};
 
 use crate::shared::{State, lock, now_ms, now_us, set_unix_us, unix_now_us};
@@ -38,6 +43,74 @@ fn configure(uart: &UartDriver<'static>) {
         FreeRtos::delay_ms(CFG_GAP_MS);
     }
     log::info!("gnss: Stationary model + static hold + SBAS set");
+}
+
+/// NVS key of the cached aiding position.
+const AID_KEY: &str = "aid_pos";
+
+fn write(uart: &UartDriver<'static>, frame: &[u8]) -> bool {
+    match uart.write(frame) {
+        Ok(_) => true,
+        Err(e) => {
+            log::warn!("gnss: write {e:?}");
+            false
+        }
+    }
+}
+
+fn load_aid(store: &Mutex<NvsStore>) -> Option<AidPosition> {
+    let mut buf = [0u8; 48];
+    lock(store)
+        .get_internal(AID_KEY, &mut buf)
+        .ok()
+        .flatten()
+        .and_then(AidPosition::parse)
+}
+
+/// Hands the cached position to the receiver (boot).
+fn aid_position(uart: &UartDriver<'static>, pos: AidPosition) {
+    let frame = ublox7::aid_ini_position(pos.lat_e7, pos.lon_e7, pos.alt_cm, aid::POS_ACC_CM);
+    if write(uart, &frame) {
+        let p = pos.point();
+        log::info!(
+            "gnss: aiding position {:.6} {:.6} {:.0} m",
+            p.lat_deg,
+            p.lon_deg,
+            f64::from(pos.alt_cm) / 100.0
+        );
+    }
+}
+
+/// Aiding across the session: NTP time once, cache updates.
+struct Aiding {
+    saver: AidSaver,
+    time_done: bool,
+}
+
+impl Aiding {
+    fn poll(&mut self, uart: &UartDriver<'static>, state: &State, store: &Mutex<NvsStore>) {
+        let (clock, fix, pos) = {
+            let s = lock(state);
+            (s.clock, s.fix, AidPosition::from_survey(&s.survey))
+        };
+        if aid::time_aid_due(clock, fix, self.time_done) {
+            self.time_done = true;
+            if let Some((week, tow_ms)) = gps_week_tow_ms(unix_now_us().div_euclid(1_000_000)) {
+                let frame = ublox7::aid_ini_time(week, tow_ms, aid::TIME_ACC_MS);
+                if write(uart, &frame) {
+                    log::info!("gnss: aiding time (GPS week {week})");
+                }
+            }
+        }
+        if let Some(p) = pos
+            && self.saver.should_save(now_ms(), p)
+        {
+            match lock(store).set_internal(AID_KEY, &p.to_text()) {
+                Ok(()) => log::info!("gnss: aiding position cached"),
+                Err(e) => log::warn!("gnss: caching aiding position {e:?}"),
+            }
+        }
+    }
 }
 
 /// Clock handling across RMC sentences and PPS edges.
@@ -154,9 +227,18 @@ fn on_sentence(sentence: Sentence, clock: &mut Clock, state: &State, logged: &mu
 }
 
 /// Task body.
-pub fn run(gnss: winchy_board::GnssPins, state: &State, log: Logger) {
+pub fn run(gnss: winchy_board::GnssPins, state: &State, store: &Mutex<NvsStore>, log: Logger) {
     let uart = gnss.uart;
     configure(&uart);
+    let cached = load_aid(store);
+    match cached {
+        Some(pos) => aid_position(&uart, pos),
+        None => log::info!("gnss: no cached position for aiding"),
+    }
+    let mut aiding = Aiding {
+        saver: AidSaver::new(cached),
+        time_done: false,
+    };
     let mut pps = PpsInput::start(gnss.pps);
     let mut clock = Clock {
         fix: TimeFix::default(),
@@ -178,7 +260,11 @@ pub fn run(gnss: winchy_board::GnssPins, state: &State, log: Logger) {
         for &b in &buf[..n] {
             if b == b'\n' {
                 if let Some(s) = parse(&line[..len]) {
+                    let gga = matches!(s, Sentence::Gga(_));
                     on_sentence(s, &mut clock, state, &mut logged);
+                    if gga {
+                        aiding.poll(&uart, state, store);
+                    }
                 }
                 len = 0;
             } else if len < MAX_LINE {

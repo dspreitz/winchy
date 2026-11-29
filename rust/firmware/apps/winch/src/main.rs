@@ -61,8 +61,10 @@ fn main() {
     spawn(c"radio", 8 * 1024, 9, move || {
         tasks::radio::run(lora, &s, &l);
     });
-    let (s, l) = (state.clone(), logger.clone());
-    spawn(c"gnss", 8 * 1024, 7, move || tasks::gnss::run(gnss, &s, l));
+    let (s, st, l) = (state.clone(), store.clone(), logger.clone());
+    spawn(c"gnss", 8 * 1024, 7, move || {
+        tasks::gnss::run(gnss, &s, &st, l);
+    });
     let s = state.clone();
     spawn(c"logger", 8 * 1024, 6, move || {
         tasks::logger::run(&sink, &s);

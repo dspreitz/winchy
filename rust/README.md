@@ -13,7 +13,7 @@ Rewrite of the MicroPython firmware in Rust (branch `rust`). Two workspaces:
 |-------|--------------|------------|
 | `winchy-protocol` | Versioned LoRa frames (encode/decode, fixed-point), `decode_any`; `v6` = codec for MicroPython units (both directions) | — |
 | `winchy-geo` | Winch↔rope geometry on the local tangent plane | — |
-| `winchy-gnss` | UBX framing/NAV-PVT/CFG-VALSET, u-blox 7 CFG messages, NMEA, survey-in, GNSS time trust, PPS edge labelling + clock maths (incl. preemption-safe UTC offset), baud discovery state machine | geo |
+| `winchy-gnss` | UBX framing/NAV-PVT/CFG-VALSET, u-blox 7 CFG + AID-INI messages, GPS week/TOW, NMEA, survey-in, GNSS time trust, PPS edge labelling + clock maths (incl. preemption-safe UTC offset), baud discovery state machine | geo |
 | `winchy-fusion` | Gravity + vertical Kalman, rope angle, ISA altitude, glider speed, gyro bias | — |
 | `winchy-link` | Adaptive TX power (ADR), cross-upload request/ack (port of `crossupload.py`) | protocol |
 | `winchy-axp2101` | AXP2101 PMU driver: rails, charger, gauge, IRQ mask | embedded-hal |
@@ -24,7 +24,7 @@ Rewrite of the MicroPython firmware in Rust (branch `rust`). Two workspaces:
 | `winchy-tbeam` | T-Beam S3 Supreme (rope) pin map + power profile | axp2101 |
 | `winchy-t3s3` | T3S3 V1.2 (winch) pin map | — |
 | `winchy-rope-logic` | Rope app decisions: shared state, telemetry, battery warning, QNH, ADR feedback, radio cycle (incl. cross-upload frames), erase gate, upload timing | protocol, link, geo, gnss, fusion, datalog |
-| `winchy-winch-logic` | Winch app decisions: link statistics/report, reply planning, winch position, receive-log records, launch-active upload pause, OLED screen model, dashboard page + JSON | protocol, link, gnss, geo, datalog |
+| `winchy-winch-logic` | Winch app decisions: link statistics/report, reply planning, winch position, receive-log records, GPS aiding cache, launch-active upload pause, OLED screen model, dashboard page + JSON | protocol, link, gnss, geo, datalog |
 | `winchy-winch-ui` | Draws the winch screens on a 128x64 monochrome display | embedded-graphics |
 | `winchy-datalog` | Flash data-log format: timestamped records (incl. the winch's received frames), CRC'd 4 KiB blocks with UTC offset, ring resume, upload selection, upload timer + status | — |
 | `winchy-github` | Log offload to GitHub without HTTP: release/upload URLs, asset names, streaming top-level JSON scan, IP-announce line merge | gnss |
@@ -89,7 +89,7 @@ MicroPython); received frames are accepted in both formats.
 | Task | Rate | Prio | Does |
 |------|------|------|------|
 | `radio` | on RX | 9 | continuous receive; logs every telemetry frame; answers it (20 ms guard) with a link report when asked, else a cross-upload frame, else the winch position every 15 s; replies at 22 dBm |
-| `gnss` | 1 Hz | 7 | u-blox 7 NMEA: Stationary + SBAS setup, survey-in from GGA (position logged every 15 s), clock from RMC, 1PPS discipline |
+| `gnss` | 1 Hz | 7 | u-blox 7 NMEA: Stationary + SBAS setup, AID-INI aiding (cached position at boot, NTP time once without fix; converged position cached in NVS `aid_pos`), survey-in from GGA (position logged every 15 s), clock from RMC, 1PPS discipline |
 | `logger` | on data | 6 | receive log on the 2 MB `storage` ring (same writer as the rope); erase reserve refilled except during a launch |
 | `display` | 2 Hz | 5 | SSD1306: telemetry screen while the rope talks, GPS/survey screen after 3 s silence |
 | `ws-push` | 2 Hz | 4 | pushes the dashboard snapshot to every connected WebSocket client |
@@ -122,7 +122,8 @@ tappable dashboard link. The dashboard button also asks the rope to upload
 (`UploadCmd`, resent until `UploadAck`); an `UploadCmd` from the rope starts
 an upload here. Needs `github_token` (console).
 
-Still on the MicroPython winch only (later stage): GPS aiding.
+GPS aiding was the last feature only the MicroPython winch had (its HTTP
+Date time fallback for networks that block NTP is not ported).
 
 Layering: logic crates never touch hardware. Drivers only see
 `embedded-hal` traits; only a board crate knows pins and PMU rails; the
