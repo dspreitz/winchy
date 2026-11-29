@@ -3,6 +3,7 @@
 //! WebSocket at `/ws` to which the snapshot is pushed every [`PUSH_MS`] ms
 //! (content and page in `winch-logic::dashboard`).
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use esp_idf_svc::hal::delay::FreeRtos;
@@ -20,6 +21,18 @@ use crate::shared::{State, lock, now_ms, spawn, unix_now_us};
 
 /// Server task stack, bytes (JSON + TLS-free HTTP fits comfortably).
 const SERVER_STACK: usize = 10 * 1024;
+/// Open HTTP sockets (page, `/data`, web sockets); with fewer, the LRU purge
+/// closes dashboard web sockets whenever a few phones poll at once. Needs
+/// `CONFIG_LWIP_MAX_SOCKETS` >= this + 3 (httpd) + SNTP/DNS/HTTPS.
+const MAX_SOCKETS: usize = 8;
+
+/// A registered dashboard WebSocket. The id tells a reused socket number
+/// apart from the client that had it before.
+#[derive(Clone)]
+struct Client {
+    id: u32,
+    tx: EspHttpWsDetachedSender,
+}
 
 /// Current snapshot.
 fn snapshot(state: &State) -> heapless::String<640> {
@@ -36,6 +49,7 @@ fn snapshot(state: &State) -> heapless::String<640> {
 pub fn start(state: &State) -> Result<EspHttpServer<'static>, EspIOError> {
     let mut server = EspHttpServer::new(&Configuration {
         stack_size: SERVER_STACK,
+        max_open_sockets: MAX_SOCKETS,
         ..Configuration::default()
     })?;
     server.fn_handler("/", Method::Get, |req| {
@@ -63,8 +77,9 @@ pub fn start(state: &State) -> Result<EspHttpServer<'static>, EspIOError> {
         req.into_response(200, None, &[("Content-Type", "text/plain")])?
             .write_all(b"upload queued")
     })?;
-    let clients: Arc<Mutex<Vec<EspHttpWsDetachedSender>>> = Arc::default();
+    let clients: Arc<Mutex<Vec<Client>>> = Arc::default();
     let c = clients.clone();
+    let next_id = AtomicU32::new(0);
     // ESP-IDF 5.5 does not call this for the handshake, only per received
     // frame: the page sends "hello" on open, which registers it (once per
     // socket); later frames are drained.
@@ -80,25 +95,39 @@ pub fn start(state: &State) -> Result<EspHttpServer<'static>, EspIOError> {
         let mut list = lock(&c);
         // A closed client's socket number is reused by the next one: drop
         // closed senders first, or the newcomer looks registered already.
-        list.retain(|s| !s.is_closed());
-        if !list.iter().any(|s| s.session() == ws.session()) {
-            list.push(ws.create_detached_sender()?);
+        list.retain(|s| !s.tx.is_closed());
+        if !list.iter().any(|s| s.tx.session() == ws.session()) {
+            list.push(Client {
+                id: next_id.fetch_add(1, Ordering::Relaxed),
+                tx: ws.create_detached_sender()?,
+            });
             log::info!("web: dashboard client {} connected", ws.session());
         }
         Ok(())
     })?;
     let s = state.clone();
+    // A detached send blocks until the httpd task has run it, and the httpd
+    // task takes the client lock in the handler above: never send while
+    // holding the lock (that deadlocked the whole server under load).
     spawn(c"ws-push", 6 * 1024, 4, move || {
         loop {
             FreeRtos::delay_ms(PUSH_MS);
-            let mut list = lock(&clients);
-            if list.is_empty() {
+            let targets = lock(&clients).clone();
+            if targets.is_empty() {
                 continue;
             }
             let j = snapshot(&s);
-            list.retain_mut(|c| {
-                !c.is_closed() && c.send(FrameType::Text(false), j.as_bytes()).is_ok()
-            });
+            let failed: Vec<u32> = targets
+                .into_iter()
+                .filter_map(|mut c| {
+                    let ok = !c.tx.is_closed()
+                        && c.tx.send(FrameType::Text(false), j.as_bytes()).is_ok();
+                    (!ok).then_some(c.id)
+                })
+                .collect();
+            if !failed.is_empty() {
+                lock(&clients).retain(|c| !failed.contains(&c.id));
+            }
         }
     });
     log::info!("web: dashboard up");

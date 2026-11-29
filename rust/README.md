@@ -99,7 +99,9 @@ MicroPython); received frames are accepted in both formats.
 
 Dashboard: `http://<winch-ip>/` (or `http://winchy.fritz.box/` where the
 router resolves DHCP names) — the MicroPython page, fed by a WebSocket at
-`/ws`; `/data` returns the same JSON snapshot. ESP-IDF 5.5 does not call the
+`/ws`; `/data` returns the same JSON snapshot. Up to 8 HTTP sockets are open
+at once (`CONFIG_LWIP_MAX_SOCKETS=16`); the pusher never sends while holding
+the client list, because a detached WebSocket send waits for the httpd task. ESP-IDF 5.5 does not call the
 URI handler for the WebSocket handshake, so the page says "hello" on open and
 the winch registers a client on its first frame.
 

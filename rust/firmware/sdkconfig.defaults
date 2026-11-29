@@ -11,3 +11,7 @@ CONFIG_FREERTOS_HZ=1000
 
 # WebSocket support in esp_http_server (winch dashboard push).
 CONFIG_HTTPD_WS_SUPPORT=y
+
+# Sockets: the winch dashboard serves up to 8 clients (page, /data, WebSocket)
+# next to SNTP/DNS/HTTPS; the IDF default of 10 left only 4 for the server.
+CONFIG_LWIP_MAX_SOCKETS=16
