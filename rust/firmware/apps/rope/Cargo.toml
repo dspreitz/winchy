@@ -27,6 +27,7 @@ winchy-sx126x.workspace = true
 winchy-settings.workspace = true
 winchy-storage.workspace = true
 winchy-net-esp.workspace = true
+winchy-offload-esp.workspace = true
 winchy-provision.workspace = true
 winchy-protocol.workspace = true
 winchy-rope-logic.workspace = true

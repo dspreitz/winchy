@@ -1,4 +1,6 @@
-use winchy_protocol::{LinkReport, Telemetry, TelemetryFlags, VERSION, WinchPos, WinchStatus, v6};
+use winchy_protocol::{
+    Frame, LinkReport, Message, Telemetry, TelemetryFlags, VERSION, WinchPos, WinchStatus, v6,
+};
 
 use super::*;
 
@@ -158,4 +160,64 @@ fn encode_telemetry_switches_format() {
     assert_eq!(out[0], 6);
     let n = encode_telemetry(Wire::Current, 0, &t, &mut out).unwrap();
     assert_eq!((out[0], n), (VERSION, 24));
+}
+
+fn current() -> RadioLink {
+    RadioLink::new(fixed_power())
+}
+
+fn upload_cmd(seq: u16, nonce: u8) -> Vec<u8> {
+    let mut buf = [0u8; 32];
+    let n = Frame {
+        seq,
+        message: Message::UploadCmd { nonce },
+    }
+    .encode(&mut buf)
+    .unwrap();
+    buf[..n].to_vec()
+}
+
+#[test]
+fn an_upload_cmd_requests_an_upload_once_and_is_acked_next_cycle() {
+    let mut link = current();
+    let mut state = RopeState::new(14);
+    let mut out = [0u8; 32];
+    assert!(link.on_rx(&upload_cmd(0, 7), 100, &mut state).is_some());
+    assert!(state.upload_requested);
+
+    let p = link.plan_tx(&state, 500, &mut out).unwrap();
+    let f = Frame::decode(&out[..p.len]).unwrap();
+    assert_eq!(f.message, Message::UploadAck { nonce: 7 });
+    assert_eq!(f.seq, p.seq);
+    assert!(!p.report_requested);
+    assert_eq!(p.listen_ms, 500);
+
+    // The winch resends until it sees the ack: ack again, no second upload.
+    state.upload_requested = false;
+    link.on_rx(&upload_cmd(1, 7), 1_100, &mut state);
+    assert!(!state.upload_requested, "same nonce deduplicated");
+    let p = link.plan_tx(&state, 1_500, &mut out).unwrap();
+    let f = Frame::decode(&out[..p.len]).unwrap();
+    assert_eq!(f.message, Message::UploadAck { nonce: 7 });
+
+    let p = link.plan_tx(&state, 2_000, &mut out).unwrap();
+    let f = Frame::decode(&out[..p.len]).unwrap();
+    assert!(
+        matches!(f.message, Message::Telemetry(_)),
+        "back to telemetry"
+    );
+}
+
+#[test]
+fn legacy_wire_never_sends_cross_frames() {
+    let mut link = RadioLink::new(RadioConfig {
+        wire: Wire::LegacyV6,
+        ..fixed_power()
+    });
+    let mut state = RopeState::new(14);
+    let mut out = [0u8; 32];
+    link.on_rx(&upload_cmd(0, 3), 100, &mut state);
+    assert!(state.upload_requested);
+    let p = link.plan_tx(&state, 500, &mut out).unwrap();
+    assert_eq!(p.len, v6::TELEMETRY_LEN);
 }

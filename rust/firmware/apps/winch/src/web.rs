@@ -12,9 +12,9 @@ use esp_idf_svc::http::server::{Configuration, EspHttpServer};
 use esp_idf_svc::io::{EspIOError, Write as _};
 use esp_idf_svc::sys::EspError;
 use esp_idf_svc::ws::FrameType;
+use winchy_datalog::offload::UploadStatus;
 use winchy_gnss::time::ClockSource;
 use winchy_winch_logic::dashboard::{PAGE, PUSH_MS, TimeOfDay, json};
-use winchy_winch_logic::upload::UploadStatus;
 
 use crate::shared::{State, lock, now_ms, spawn, unix_now_us};
 

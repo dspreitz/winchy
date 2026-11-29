@@ -12,9 +12,9 @@ use winchy_protocol::{Frame, Message, TelemetryFlags, WinchPos};
 /// whole telemetry period, so the delay costs nothing.
 pub const REPLY_GUARD_MS: u32 = 20;
 
-use crate::cross_upload::CrossUpload;
 use crate::link_stats::LinkStats;
 use crate::winch_pos::Schedule;
+use winchy_link::cross_upload::CrossUpload;
 
 /// Reply planner plus the link statistics it reports.
 #[derive(Debug, Clone, Default)]

@@ -126,7 +126,7 @@ fn time_of_day_from_unix_seconds() {
 #[test]
 fn snapshot_carries_the_upload_status() {
     let mut s = WinchState::new();
-    s.upload = crate::upload::UploadStatus::Unverified;
+    s.upload = winchy_datalog::offload::UploadStatus::Unverified;
     let j = json(&s, 0, None);
     assert!(j.ends_with(r#""upstatus":"unverified"}"#), "{j}");
 }

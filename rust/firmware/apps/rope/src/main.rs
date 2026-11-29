@@ -2,7 +2,8 @@
 //!
 //! `main` brings the board up, hands every peripheral to its task and then
 //! serves the USB provisioning console. Task priorities follow the rates:
-//! IMU (50 Hz) above radio, force and GNSS; barometer, power and WiFi below.
+//! IMU (50 Hz) above radio, force and GNSS; barometer, power, WiFi and the
+//! log upload below.
 
 mod assist;
 mod shared;
@@ -96,6 +97,10 @@ fn main() {
     let (s, l) = (state.clone(), logger.clone());
     spawn(c"power", 6 * 1024, 4, move || {
         tasks::power::run(pmu, &s, &l);
+    });
+    let (s, st, l) = (state.clone(), store.clone(), logger.clone());
+    spawn(c"offload", 16 * 1024, 2, move || {
+        tasks::offload::run(&s, &st, &l);
     });
     let (s, st, modem) = (state, store.clone(), p.modem);
     spawn(c"net", 20 * 1024, 3, move || {

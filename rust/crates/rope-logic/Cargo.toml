@@ -13,6 +13,7 @@ winchy-fusion = { path = "../fusion" }
 winchy-geo.workspace = true
 winchy-gnss = { path = "../gnss" }
 winchy-link = { path = "../link" }
+winchy-datalog = { path = "../datalog" }
 winchy-protocol = { path = "../protocol" }
 
 [lints]

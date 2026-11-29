@@ -42,3 +42,35 @@ fn empty_partition_or_batch() {
     assert!(run(&[None, None], Some(3), 8).is_empty());
     assert!(run(&[Some(4)], None, 0).is_empty());
 }
+
+#[test]
+fn dashboard_keys_match_the_page() {
+    let keys = [
+        UploadStatus::Idle,
+        UploadStatus::Uploading,
+        UploadStatus::Ok,
+        UploadStatus::Unverified,
+        UploadStatus::Fail,
+        UploadStatus::NoData,
+    ]
+    .map(UploadStatus::as_str);
+    assert_eq!(
+        keys,
+        ["", "uploading", "ok", "unverified", "fail", "nodata"]
+    );
+}
+
+#[test]
+fn periodic_uploads_start_one_period_after_boot() {
+    let mut s = Schedule::new();
+    assert!(!s.due(PERIOD_MS - 1, false));
+    assert!(s.due(PERIOD_MS, false));
+    s.done(PERIOD_MS + 5_000);
+    assert!(!s.due(2 * PERIOD_MS, false));
+    assert!(s.due(2 * PERIOD_MS + 5_000, false));
+}
+
+#[test]
+fn a_manual_request_is_always_due() {
+    assert!(Schedule::new().due(0, true));
+}

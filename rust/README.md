@@ -15,7 +15,7 @@ Rewrite of the MicroPython firmware in Rust (branch `rust`). Two workspaces:
 | `winchy-geo` | Winch↔rope geometry on the local tangent plane | — |
 | `winchy-gnss` | UBX framing/NAV-PVT/CFG-VALSET, u-blox 7 CFG messages, NMEA, survey-in, GNSS time trust, PPS edge labelling + clock maths (incl. preemption-safe UTC offset), baud discovery state machine | geo |
 | `winchy-fusion` | Gravity + vertical Kalman, rope angle, ISA altitude, glider speed, gyro bias | — |
-| `winchy-link` | Adaptive TX power (ADR) | — |
+| `winchy-link` | Adaptive TX power (ADR), cross-upload request/ack (port of `crossupload.py`) | protocol |
 | `winchy-axp2101` | AXP2101 PMU driver: rails, charger, gauge, IRQ mask | embedded-hal |
 | `winchy-bmp280` | BMP280/BME280 barometer, bit-exact integer compensation | embedded-hal |
 | `winchy-qmi8658` | QMI8658 IMU over SPI, burst read (FIFO supported, lossy) | embedded-hal |
@@ -23,10 +23,10 @@ Rewrite of the MicroPython firmware in Rust (branch `rust`). Two workspaces:
 | `winchy-sx126x` | SX1262 LoRa radio: init/calibration, TX, continuous RX, IRQ, packet status | embedded-hal |
 | `winchy-tbeam` | T-Beam S3 Supreme (rope) pin map + power profile | axp2101 |
 | `winchy-t3s3` | T3S3 V1.2 (winch) pin map | — |
-| `winchy-rope-logic` | Rope app decisions: shared state, telemetry, battery warning, QNH, ADR feedback, radio cycle, erase gate | protocol, link, geo, gnss, fusion |
-| `winchy-winch-logic` | Winch app decisions: link statistics/report, reply planning, cross-upload, winch position, receive-log records, upload schedule/status, OLED screen model, dashboard page + JSON | protocol, gnss, geo, datalog |
+| `winchy-rope-logic` | Rope app decisions: shared state, telemetry, battery warning, QNH, ADR feedback, radio cycle (incl. cross-upload frames), erase gate, upload timing | protocol, link, geo, gnss, fusion, datalog |
+| `winchy-winch-logic` | Winch app decisions: link statistics/report, reply planning, winch position, receive-log records, launch-active upload pause, OLED screen model, dashboard page + JSON | protocol, link, gnss, geo, datalog |
 | `winchy-winch-ui` | Draws the winch screens on a 128x64 monochrome display | embedded-graphics |
-| `winchy-datalog` | Flash data-log format: timestamped records (incl. the winch's received frames), CRC'd 4 KiB blocks with UTC offset, ring resume, upload selection | — |
+| `winchy-datalog` | Flash data-log format: timestamped records (incl. the winch's received frames), CRC'd 4 KiB blocks with UTC offset, ring resume, upload selection, upload timer + status | — |
 | `winchy-github` | Log offload to GitHub without HTTP: release/upload URLs, asset names, streaming top-level JSON scan, IP-announce line merge | gnss |
 | `winchy-provision` | Settings/secret key registry + USB console commands (secrets never echoed) | — |
 | `winchy-testkit` | Seeded PRNG for simulation tests (dev only) | — |
@@ -37,7 +37,9 @@ ESP-IDF drivers (`RopeBoard`, `WinchBoard`); `winchy-rt` holds clocks, task
 spawning and the 1PPS edge capture; `winchy-net-esp` does WiFi/HTTPS/SNTP;
 `winchy-storage` keeps the AssistNow blob on a raw partition;
 `winchy-datalog-esp` is the data-log writer task and block reader both apps
-use; `winchy-github-esp` streams uploads to and release JSON from GitHub.
+use; `winchy-github-esp` streams uploads to and release JSON from GitHub;
+`winchy-offload-esp` uploads a unit's pending log blocks as release assets
+(upload mark in NVS) and announces IP addresses.
 
 `apps/rope` runs one task per sensor rate, all writing one shared
 `RopeState` (decisions live in `winchy-rope-logic`):
@@ -45,13 +47,14 @@ use; `winchy-github-esp` streams uploads to and release JSON from GitHub.
 | Task | Rate | Prio | Does |
 |------|------|------|------|
 | `imu` | 50 Hz | 10 | gyro bias, gravity Kalman, rope angle + rate, glider speed |
-| `radio` | 2 Hz | 9 | ADR, telemetry, listens for link reports / winch position |
+| `radio` | 2 Hz | 9 | ADR, telemetry (a pending `UploadAck` replaces one frame), listens for link reports / winch position / `UploadCmd` |
 | `force` | 10 SPS | 8 | offset calibration + tare, periodic recalibration while idle |
 | `logger` | — | 6 | packs every measurement into the flash data log (`storage` partition) |
 | `gnss` | 10 Hz | 7 | baud discovery, NAV-PVT, GNSS time, 1PPS clock discipline, winch geometry |
 | `baro` | 1 Hz | 5 | QNH (seeded from stored field elevation, then GNSS), vertical Kalman |
 | `power` | 0.2 Hz | 4 | battery/charging, low-battery warning, status log line |
 | `net` | 1/min | 3 | WiFi join/roam/zombie check, SNTP fallback, AssistNow refresh |
+| `offload` | 1 Hz | 2 | uploads new log blocks as `<session>_<hhmmss>_rope.wlog` at once on the winch's `UploadCmd`, else every 10 min while online and lying still; never during a tow |
 
 ### Data log
 
@@ -117,8 +120,7 @@ plain data-log blocks: `cat *_winch.wlog > winch.bin` and run
 WiFi join rewrites the `winch:` line of the release description with a
 tappable dashboard link. The dashboard button also asks the rope to upload
 (`UploadCmd`, resent until `UploadAck`); an `UploadCmd` from the rope starts
-an upload here (the Rust rope does not upload yet and leaves `UploadCmd`
-unanswered). Needs `github_token` (console).
+an upload here. Needs `github_token` (console).
 
 Still on the MicroPython winch only (later stage): GPS aiding.
 

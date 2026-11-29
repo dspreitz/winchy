@@ -382,6 +382,7 @@ name = "winchy-link"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "winchy-protocol",
 ]
 
 [[package]]
@@ -416,6 +417,7 @@ name = "winchy-rope-logic"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "winchy-datalog",
  "winchy-fusion",
  "winchy-geo",
  "winchy-gnss",
@@ -456,6 +458,7 @@ dependencies = [
  "winchy-datalog",
  "winchy-geo",
  "winchy-gnss",
+ "winchy-link",
  "winchy-protocol",
 ]
 

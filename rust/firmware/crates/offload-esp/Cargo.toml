@@ -1,0 +1,21 @@
+[package]
+name = "winchy-offload-esp"
+description = "Data-log upload to GitHub shared by the Winchy apps: pending blocks as release assets, upload mark in NVS, IP announce"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+log.workspace = true
+winchy-datalog.workspace = true
+winchy-datalog-esp.workspace = true
+winchy-github.workspace = true
+winchy-github-esp.workspace = true
+winchy-gnss.workspace = true
+winchy-provision.workspace = true
+winchy-rt.workspace = true
+winchy-settings.workspace = true
+
+[lints]
+workspace = true

@@ -7,5 +7,6 @@ pub mod gnss;
 pub mod imu;
 pub mod logger;
 pub mod net;
+pub mod offload;
 pub mod power;
 pub mod radio;

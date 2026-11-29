@@ -1,6 +1,6 @@
 [package]
 name = "winchy-link"
-description = "LoRa link policy: adaptive TX power (ADR) from downlink reports and distance"
+description = "LoRa link policy: adaptive TX power (ADR) and cross-unit upload requests"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 libm.workspace = true
+winchy-protocol = { path = "../protocol" }
 
 [lints]
 workspace = true

@@ -41,6 +41,7 @@ winchy-datalog = { path = "../crates/datalog" }
 winchy-datalog-esp = { path = "crates/datalog-esp" }
 winchy-github = { path = "../crates/github" }
 winchy-github-esp = { path = "crates/github-esp" }
+winchy-offload-esp = { path = "crates/offload-esp" }
 
 [workspace.lints.rust]
 missing_docs = "warn"

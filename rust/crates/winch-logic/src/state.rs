@@ -4,7 +4,7 @@ use winchy_gnss::survey::{SurveyConfig, SurveyIn};
 use winchy_gnss::time::ClockSource;
 use winchy_protocol::Telemetry;
 
-use crate::upload::UploadStatus;
+use winchy_datalog::offload::UploadStatus;
 
 /// The latest telemetry frame and how it arrived.
 #[derive(Debug, Clone, Copy, PartialEq)]

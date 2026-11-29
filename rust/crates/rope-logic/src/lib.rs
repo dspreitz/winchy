@@ -13,6 +13,7 @@ pub mod geometry;
 pub mod last_fix;
 pub mod link;
 pub mod motion;
+pub mod offload;
 pub mod qnh;
 pub mod radio;
 pub mod state;

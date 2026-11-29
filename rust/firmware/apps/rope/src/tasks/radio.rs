@@ -91,6 +91,9 @@ fn listen(
                 r.loss_pct,
                 info.status.rssi_dbm
             ),
+            Some(Message::UploadCmd { nonce }) => {
+                log::info!("radio: the winch asks for a log upload (nonce {nonce})");
+            }
             Some(Message::WinchPos(p)) => log::info!(
                 "radio: winch position {:.6} {:.6} hAcc {:.1} m status {:#04x}",
                 f64::from(p.lat_e7) * 1e-7,

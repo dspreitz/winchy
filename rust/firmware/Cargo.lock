@@ -1769,6 +1769,7 @@ name = "winchy-link"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "winchy-protocol",
 ]
 
 [[package]]
@@ -1783,6 +1784,21 @@ dependencies = [
  "log",
  "winchy-net",
  "winchy-provision",
+]
+
+[[package]]
+name = "winchy-offload-esp"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "winchy-datalog",
+ "winchy-datalog-esp",
+ "winchy-github",
+ "winchy-github-esp",
+ "winchy-gnss",
+ "winchy-provision",
+ "winchy-rt",
+ "winchy-settings",
 ]
 
 [[package]]
@@ -1817,6 +1833,7 @@ dependencies = [
  "winchy-fusion",
  "winchy-gnss",
  "winchy-net-esp",
+ "winchy-offload-esp",
  "winchy-protocol",
  "winchy-provision",
  "winchy-qmi8658",
@@ -1832,6 +1849,7 @@ name = "winchy-rope-logic"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "winchy-datalog",
  "winchy-fusion",
  "winchy-geo",
  "winchy-gnss",
@@ -1898,10 +1916,9 @@ dependencies = [
  "winchy-datalog",
  "winchy-datalog-esp",
  "winchy-geo",
- "winchy-github",
- "winchy-github-esp",
  "winchy-gnss",
  "winchy-net-esp",
+ "winchy-offload-esp",
  "winchy-protocol",
  "winchy-provision",
  "winchy-rt",
@@ -1920,6 +1937,7 @@ dependencies = [
  "winchy-datalog",
  "winchy-geo",
  "winchy-gnss",
+ "winchy-link",
  "winchy-protocol",
 ]
 

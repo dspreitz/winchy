@@ -1,6 +1,7 @@
 //! WiFi in the background: join the best configured network, SNTP as a time
 //! fallback (GNSS wins), AssistNow refresh, then keep the link healthy
-//! (rejoin, roam to a preferred network, zombie check).
+//! (rejoin, roam to a preferred network, zombie check) and tell the log
+//! upload whether WiFi is up.
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -97,6 +98,7 @@ pub fn run(
         if let Some(ssid) = wifi.maintain(&networks, &mut fails) {
             on_joined(&wifi, &ssid, state, store, uart, logger);
         }
+        lock(state).online = wifi.is_up();
         checks += 1;
         if checks.is_multiple_of(ASSIST_EVERY) && wifi.is_up() {
             let now = (lock(state).clock != ClockSource::Unset)

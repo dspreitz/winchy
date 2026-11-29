@@ -147,6 +147,10 @@ pub struct RopeState {
     pub winch: Option<Winch>,
     /// Winch-relative geometry, once both positions are known.
     pub geometry: Option<WinchRelative>,
+    /// WiFi is up.
+    pub online: bool,
+    /// The winch asked for a log upload (set by the radio, taken by the offload).
+    pub upload_requested: bool,
 }
 
 impl RopeState {
@@ -168,6 +172,8 @@ impl RopeState {
             },
             winch: None,
             geometry: None,
+            online: false,
+            upload_requested: false,
         }
     }
 

@@ -74,7 +74,7 @@ fn on_joined(
     }
     if let Some(ip) = ip {
         let clock_set = lock(state).clock != ClockSource::Unset;
-        offload::announce_ip(store, &ip.to_string(), ssid, clock_set);
+        winchy_offload_esp::announce_ip(store, offload::UNIT, &ip.to_string(), ssid, clock_set);
     }
 }
 

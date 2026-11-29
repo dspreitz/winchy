@@ -1,7 +1,8 @@
-//! One radio cycle: ADR decision, telemetry frame, and handling of what the
-//! winch sends back.
+//! One radio cycle: ADR decision, telemetry frame (or, instead, a pending
+//! cross-upload frame), and handling of what the winch sends back.
 
 use winchy_link::adr::{AdrConfig, next_tx_power};
+use winchy_link::cross_upload::CrossUpload;
 use winchy_protocol::{EncodeError, Frame, Message, decode_any, v6};
 
 use crate::geometry::adr_distance_m;
@@ -80,11 +81,12 @@ pub struct TxPlan {
     pub listen_ms: u32,
 }
 
-/// Radio cycle state (sequence, frame count, downlink feedback).
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Radio cycle state (sequence, frame count, downlink feedback, cross-upload).
+#[derive(Debug, Clone)]
 pub struct RadioLink {
     cfg: RadioConfig,
     tracker: LinkTracker,
+    cross: CrossUpload,
     seq: u16,
     frames: u32,
 }
@@ -92,16 +94,19 @@ pub struct RadioLink {
 impl RadioLink {
     /// Fresh link state.
     #[must_use]
-    pub const fn new(cfg: RadioConfig) -> Self {
+    pub fn new(cfg: RadioConfig) -> Self {
         Self {
             cfg,
             tracker: LinkTracker::new(REPORT_TIMEOUT_MS),
+            cross: CrossUpload::new(),
             seq: 0,
             frames: 0,
         }
     }
 
-    /// Plans the next transmission from `state` into `out`.
+    /// Plans the next transmission from `state` into `out`: a pending
+    /// cross-upload frame replaces the telemetry frame of this cycle (only in
+    /// the current protocol).
     ///
     /// # Errors
     /// [`EncodeError::BufferTooSmall`].
@@ -111,6 +116,20 @@ impl RadioLink {
         now_ms: u64,
         out: &mut [u8],
     ) -> Result<TxPlan, EncodeError> {
+        if self.cfg.wire == Wire::Current
+            && let Some(message) = self.cross.next(now_ms)
+        {
+            let seq = self.seq;
+            let len = Frame { seq, message }.encode(out)?;
+            self.seq = seq.wrapping_add(1);
+            return Ok(TxPlan {
+                len,
+                seq,
+                tx_power_dbm: state.link.tx_power_dbm,
+                report_requested: false,
+                listen_ms: self.cfg.period_ms,
+            });
+        }
         self.frames = self.frames.wrapping_add(1);
         let report_requested = request_report(self.frames, self.cfg.report_every);
         let current = state.link.tx_power_dbm;
@@ -159,6 +178,10 @@ impl RadioLink {
                     received_ms: now_ms,
                 });
             }
+            Message::UploadCmd { nonce } => {
+                state.upload_requested |= self.cross.on_cmd(nonce, now_ms);
+            }
+            Message::UploadAck { nonce } => self.cross.on_ack(nonce),
             _ => {}
         }
         Some(msg)
