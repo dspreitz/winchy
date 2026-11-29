@@ -13,12 +13,12 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::time::{Duration, Instant};
 
 use winchy_datalog::block::{BLOCK_SIZE, BlockHeader, BlockWriter, HEADER_SIZE};
 use winchy_datalog::record::{Record, event};
 use winchy_datalog::ring::{Ring, leading_erased, resume};
+use winchy_queue::BoundedQueue;
 use winchy_rt::now_us;
 use winchy_storage::{RawPartition, StorageError};
 
@@ -37,10 +37,11 @@ enum Item {
     Flush,
 }
 
-/// Producer handle, cloned into every task.
+/// Producer handle, cloned into every task. The queue never spins (see
+/// `winchy-queue` for the `sync_channel` livelock it replaces).
 #[derive(Clone)]
 pub struct Logger {
-    tx: SyncSender<Item>,
+    queue: Arc<BoundedQueue<Item>>,
     dropped: Arc<AtomicU32>,
     flushes: Arc<AtomicU32>,
 }
@@ -49,9 +50,7 @@ impl Logger {
     /// Logs `record` measured at monotonic `mono_us`; never blocks (a full
     /// queue drops the record and counts it).
     pub fn log(&self, mono_us: i64, record: Record) {
-        if let Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) =
-            self.tx.try_send(Item::Record(mono_us, record))
-        {
+        if self.queue.try_push(Item::Record(mono_us, record)).is_err() {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -71,10 +70,13 @@ impl Logger {
     #[must_use]
     pub fn flush(&self, timeout: Duration) -> bool {
         let before = self.flushes.load(Ordering::Acquire);
-        if self.tx.send(Item::Flush).is_err() {
-            return false;
-        }
         let start = Instant::now();
+        while self.queue.try_push(Item::Flush).is_err() {
+            if start.elapsed() >= timeout {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         while start.elapsed() < timeout {
             if self.flushes.load(Ordering::Acquire) != before {
                 return true;
@@ -87,7 +89,7 @@ impl Logger {
 
 /// Consumer side, moved into the writer task.
 pub struct Sink {
-    rx: Receiver<Item>,
+    queue: Arc<BoundedQueue<Item>>,
     dropped: Arc<AtomicU32>,
     flushes: Arc<AtomicU32>,
 }
@@ -95,17 +97,17 @@ pub struct Sink {
 /// Creates the logger pair.
 #[must_use]
 pub fn channel() -> (Logger, Sink) {
-    let (tx, rx) = sync_channel(QUEUE);
+    let queue = Arc::new(BoundedQueue::new(QUEUE));
     let dropped = Arc::new(AtomicU32::new(0));
     let flushes = Arc::new(AtomicU32::new(0));
     (
         Logger {
-            tx,
+            queue: queue.clone(),
             dropped: dropped.clone(),
             flushes: flushes.clone(),
         },
         Sink {
-            rx,
+            queue,
             dropped,
             flushes,
         },
@@ -215,14 +217,13 @@ pub fn run(sink: &Sink, utc_offset: impl Fn() -> Option<i64>, mut may_erase: imp
         }
     };
     loop {
-        match sink.rx.recv_timeout(REFILL_INTERVAL) {
-            Ok(Item::Record(mono, rec)) => push(&mut ring, &mut writer, mono, &rec),
-            Ok(Item::Flush) => {
+        match sink.queue.pop_timeout(REFILL_INTERVAL) {
+            Some(Item::Record(mono, rec)) => push(&mut ring, &mut writer, mono, &rec),
+            Some(Item::Flush) => {
                 ring.write(&mut writer);
                 sink.flushes.fetch_add(1, Ordering::Release);
             }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
+            None => {}
         }
         let dropped = sink.dropped.swap(0, Ordering::Relaxed);
         if dropped > 0 {

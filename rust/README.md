@@ -29,6 +29,7 @@ Rewrite of the MicroPython firmware in Rust (branch `rust`). Two workspaces:
 | `winchy-datalog` | Flash data-log format: timestamped records (incl. the winch's received frames), CRC'd 4 KiB blocks with UTC offset, ring resume, upload selection, upload timer + status | — |
 | `winchy-github` | Log offload to GitHub without HTTP: release/upload URLs, asset names, streaming top-level JSON scan, IP-announce line merge | gnss |
 | `winchy-provision` | Settings/secret key registry + USB console commands (secrets never echoed) | — |
+| `winchy-queue` | Bounded multi-producer queue on `Mutex` + `Condvar` (std); replaces `sync_channel`, whose spinning `try_send` livelocked under FreeRTOS priorities | — |
 | `winchy-testkit` | Seeded PRNG for simulation tests (dev only) | — |
 
 Firmware workspace: `winchy-settings` stores provisioned values in NVS and

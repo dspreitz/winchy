@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 log.workspace = true
 winchy-datalog.workspace = true
+winchy-queue.workspace = true
 winchy-rt.workspace = true
 winchy-storage.workspace = true
 

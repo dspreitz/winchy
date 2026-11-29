@@ -413,6 +413,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "winchy-queue"
+version = "0.1.0"
+
+[[package]]
 name = "winchy-rope-logic"
 version = "0.1.0"
 dependencies = [

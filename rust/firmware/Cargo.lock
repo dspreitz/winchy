@@ -1721,6 +1721,7 @@ version = "0.1.0"
 dependencies = [
  "log",
  "winchy-datalog",
+ "winchy-queue",
  "winchy-rt",
  "winchy-storage",
 ]
@@ -1815,6 +1816,10 @@ version = "0.1.0"
 dependencies = [
  "embedded-hal 1.0.0",
 ]
+
+[[package]]
+name = "winchy-queue"
+version = "0.1.0"
 
 [[package]]
 name = "winchy-rope"
